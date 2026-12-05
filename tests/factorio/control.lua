@@ -291,6 +291,33 @@ script.on_init(function()
     })
     assert(cimota and not cimota.get_recipe() and cimota.direction == east, "recipe-less Cimota keeps its direction")
   end)
+  check("water mixer pipe connections", function(surface)
+    local mixer = surface.create_entity({
+      name = "y_water_mixer",
+      position = { 0.5, 0.5 },
+      direction = defines.direction.north,
+      force = "player",
+    })
+    assert(mixer, "expected y_water_mixer")
+    local east = create(surface, "pipe", 2.5, 0.5)
+    local west = create(surface, "pipe", -1.5, 0.5)
+    local south = create(surface, "pipe", 0.5, 2.5)
+    local north = create(surface, "pipe", 0.5, -1.5)
+    -- Runtime fluid storage indices can differ from the order in the prototype.
+    assert(mixer.fluids_count == 2, "expected one mixer input and one output")
+    local neighbours = {}
+    for index = 1, mixer.fluids_count do
+      local box = mixer.get_fluid_box_prototype(index)
+      neighbours[box.production_type] = mixer.get_fluid_box_neighbours(index)
+    end
+    local outputs, inputs = neighbours.output, neighbours.input
+    assert(outputs and #outputs == 2, "water mixer output box must connect east and west")
+    assert(inputs and #inputs == 2, "water mixer input box must connect south and north")
+    local out_units = { [outputs[1].entity.unit_number] = true, [outputs[2].entity.unit_number] = true }
+    local in_units = { [inputs[1].entity.unit_number] = true, [inputs[2].entity.unit_number] = true }
+    assert(out_units[east.unit_number] and out_units[west.unit_number], "output ports must face east and west")
+    assert(in_units[south.unit_number] and in_units[north.unit_number], "input ports must face south and north")
+  end)
   wall_surface = game.create_surface("test-vitduo-shock", {
     seed = 42,
     default_enable_all_autoplace_controls = false,

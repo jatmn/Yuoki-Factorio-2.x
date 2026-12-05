@@ -1,0 +1,2 @@
+  Bugfixes:
+    - Fixed the Industrial Liquid Mixer's pipe connection directions so its two output ports face east and west and its two input ports face south and north, matching the machine's pipe flanges and original 1.x layout.
