@@ -1,0 +1,6 @@
+{
+  "recipe": [
+    ["y_gauge_analog_recipe", "y_gauge"],
+    ["y_gauge_analog", "y_gauge"]
+  ]
+}
