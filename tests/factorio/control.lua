@@ -289,6 +289,27 @@ script.on_init(function()
     })
     assert(cimota and not cimota.get_recipe() and cimota.direction == east, "recipe-less Cimota keeps its direction")
   end)
+  check("water mixer pipe connections", function(surface)
+    local mixer = surface.create_entity({
+      name = "y_water_mixer",
+      position = { 0.5, 0.5 },
+      direction = defines.direction.north,
+      force = "player",
+    })
+    assert(mixer, "expected y_water_mixer")
+    local east = create(surface, "pipe", 2.5, 0.5)
+    local west = create(surface, "pipe", -1.5, 0.5)
+    local south = create(surface, "pipe", 0.5, 2.5)
+    local north = create(surface, "pipe", 0.5, -1.5)
+    local outputs = mixer.get_fluid_box_neighbours(1)
+    local inputs = mixer.get_fluid_box_neighbours(2)
+    assert(#outputs == 2, "water mixer output box must connect east and west")
+    assert(#inputs == 2, "water mixer input box must connect south and north")
+    local out_units = { [outputs[1].entity.unit_number] = true, [outputs[2].entity.unit_number] = true }
+    local in_units = { [inputs[1].entity.unit_number] = true, [inputs[2].entity.unit_number] = true }
+    assert(out_units[east.unit_number] and out_units[west.unit_number], "output ports must face east and west")
+    assert(in_units[south.unit_number] and in_units[north.unit_number], "input ports must face south and north")
+  end)
   local surface = game.create_surface("generator-test", { width = 512, height = 128 })
   surface.request_to_generate_chunks({ 0, 0 }, 4)
   surface.force_generate_chunk_requests()
