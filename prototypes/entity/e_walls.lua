@@ -968,7 +968,7 @@ data:extend({
               type = "beam",
               beam = "electric-beam-no-sound",
               max_length = 1,
-              duration = 1,
+              duration = 12,
               source_offset = { 0, -1.31439 },
             },
           },
