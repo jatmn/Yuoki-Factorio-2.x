@@ -243,6 +243,8 @@ data:extend({
     dying_explosion = "medium-explosion",
     inventory_size = 3,
     automated_ammo_count = 30,
+    circuit_connector = circuit_connector_definitions["gun-turret"],
+    circuit_wire_max_distance = default_circuit_wire_max_distance,
     folded_animation = (function()
       local res = util.table.deepcopy(turret_gun2f12)
       res.frame_count = 1
