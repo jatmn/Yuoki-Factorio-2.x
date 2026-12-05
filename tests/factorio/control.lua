@@ -4,8 +4,8 @@ require("__Yuoki__/lib/yi-tools")
 
 local failures = {}
 local generators = {}
-local wall_surface, wall_attacker, attacker_initial_health
-local shock_ticks = 0
+local wall_surface
+local wall_shocks = {}
 local function check(name, fn)
   local surface = game.create_surface("test-" .. name, { width = 64, height = 64 })
   surface.request_to_generate_chunks({ 0, 0 }, 1)
@@ -297,14 +297,26 @@ script.on_init(function()
   })
   wall_surface.request_to_generate_chunks({ 0, 0 }, 1)
   wall_surface.force_generate_chunk_requests()
-  local wall = create(wall_surface, "y-wall-forcefield")
-  wall_attacker = assert(wall_surface.create_entity({ name = "small-biter", position = { -2, 0 }, force = "enemy" }))
-  attacker_initial_health = wall_attacker.health
-  wall_attacker.commandable.set_command({
-    type = defines.command.attack,
-    target = wall,
-    distraction = defines.distraction.none,
-  })
+  for _, lethal in ipairs({ false, true }) do
+    local y = lethal and 12 or 0
+    local wall = create(wall_surface, "y-wall-forcefield", 0, y)
+    local attacker = assert(wall_surface.create_entity({ name = "small-biter", position = { -2, y }, force = "enemy" }))
+    if lethal then
+      attacker.health = 5
+    end
+    attacker.commandable.set_command({
+      type = defines.command.attack,
+      target = wall,
+      distraction = defines.distraction.none,
+    })
+    wall_shocks[#wall_shocks + 1] = {
+      wall = wall,
+      attacker = attacker,
+      lethal = lethal,
+      hits = 0,
+      beam_ticks = 0,
+    }
+  end
 
   local surface = game.create_surface("generator-test", { width = 512, height = 128 })
   surface.request_to_generate_chunks({ 0, 0 }, 4)
@@ -340,19 +352,40 @@ script.on_init(function()
   end
 end)
 
+script.on_event(defines.events.on_entity_damaged, function(event)
+  for _, test in ipairs(wall_shocks) do
+    if event.entity == test.attacker and event.cause == test.wall and event.final_damage_amount > 0 then
+      test.hits = test.hits + 1
+    end
+  end
+end, { { filter = "damage-type", type = "electric" } })
+
 script.on_event(defines.events.on_tick, function(event)
-  if event.tick < 120 and wall_surface.count_entities_filtered({ name = "electric-beam-no-sound" }) > 0 then
-    shock_ticks = shock_ticks + 1
+  if event.tick < 120 then
+    for _, test in ipairs(wall_shocks) do
+      local beam_count = wall_surface.count_entities_filtered({
+        name = "electric-beam-no-sound",
+        position = test.wall.position,
+        radius = 5,
+      })
+      -- In the lethal case, count only the beam ticks after the attacker dies.
+      if beam_count > 0 and (not test.lethal or not test.attacker.valid) then
+        test.beam_ticks = test.beam_ticks + 1
+      end
+    end
   end
   for _, test in ipairs(generators) do
     test.energy = test.energy + test.entity.energy_generated_last_tick
   end
   if event.tick == 120 then
-    if not wall_attacker.valid or wall_attacker.health >= attacker_initial_health then
-      failures[#failures + 1] = "Vitduo shock did not leave the attacking biter injured"
-    end
-    if shock_ticks < 10 then
-      failures[#failures + 1] = "Vitduo shock beam was present for only " .. shock_ticks .. " ticks"
+    for _, test in ipairs(wall_shocks) do
+      local label = test.lethal and "Vitduo lethal shock" or "Vitduo nonlethal shock"
+      if test.hits ~= 1 or test.attacker.valid == test.lethal then
+        failures[#failures + 1] = label .. " did not produce the expected outcome with a single electric hit"
+      end
+      if test.beam_ticks < 10 then
+        failures[#failures + 1] = label .. " beam was present for only " .. test.beam_ticks .. " ticks"
+      end
     end
     game.delete_surface(wall_surface)
 
