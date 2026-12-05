@@ -64,7 +64,7 @@ local productivity_item_list = {
   "y_ammo_case",
   "yi_graphite",
   "y_data_crystal",
-  "y_gauge_analog",
+  "y_gauge",
 }
 
 --[[
