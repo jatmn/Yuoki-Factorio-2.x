@@ -4,6 +4,8 @@ require("__Yuoki__/lib/yi-tools")
 
 local failures = {}
 local generators = {}
+local wall_surface, wall_attacker, attacker_initial_health
+local shock_ticks = 0
 local function check(name, fn)
   local surface = game.create_surface("test-" .. name, { width = 64, height = 64 })
   surface.request_to_generate_chunks({ 0, 0 }, 1)
@@ -289,6 +291,21 @@ script.on_init(function()
     })
     assert(cimota and not cimota.get_recipe() and cimota.direction == east, "recipe-less Cimota keeps its direction")
   end)
+  wall_surface = game.create_surface("test-vitduo-shock", {
+    seed = 42,
+    default_enable_all_autoplace_controls = false,
+  })
+  wall_surface.request_to_generate_chunks({ 0, 0 }, 1)
+  wall_surface.force_generate_chunk_requests()
+  local wall = create(wall_surface, "y-wall-forcefield")
+  wall_attacker = assert(wall_surface.create_entity({ name = "small-biter", position = { -2, 0 }, force = "enemy" }))
+  attacker_initial_health = wall_attacker.health
+  wall_attacker.commandable.set_command({
+    type = defines.command.attack,
+    target = wall,
+    distraction = defines.distraction.none,
+  })
+
   local surface = game.create_surface("generator-test", { width = 512, height = 128 })
   surface.request_to_generate_chunks({ 0, 0 }, 4)
   surface.force_generate_chunk_requests()
@@ -324,10 +341,21 @@ script.on_init(function()
 end)
 
 script.on_event(defines.events.on_tick, function(event)
+  if event.tick < 120 and wall_surface.count_entities_filtered({ name = "electric-beam-no-sound" }) > 0 then
+    shock_ticks = shock_ticks + 1
+  end
   for _, test in ipairs(generators) do
     test.energy = test.energy + test.entity.energy_generated_last_tick
   end
   if event.tick == 120 then
+    if not wall_attacker.valid or wall_attacker.health >= attacker_initial_health then
+      failures[#failures + 1] = "Vitduo shock did not leave the attacking biter injured"
+    end
+    if shock_ticks < 10 then
+      failures[#failures + 1] = "Vitduo shock beam was present for only " .. shock_ticks .. " ticks"
+    end
+    game.delete_surface(wall_surface)
+
     for _, test in ipairs(generators) do
       if test.energy ~= 0 or test.entity.get_fluid(1).amount ~= test.initial then
         failures[#failures + 1] = test.entity.name .. " consumed fluid below its minimum"
