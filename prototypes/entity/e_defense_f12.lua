@@ -227,6 +227,7 @@ data:extend({
     icon = "__Yuoki__/graphics/entity/defense/gun2_icon.png",
     flags = { "placeable-player", "player-creation" },
     minable = { mining_time = 0.5, result = "y_turret_gun2f12" },
+    fast_replaceable_group = "ammo-turret",
     max_health = 1600,
     resistances = {
       { type = "physical", decrease = 4, percent = 70 },
