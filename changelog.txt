@@ -1,4 +1,8 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.3.4
+  Fixes:
+    - The YI Roboport can now fast-replace base-game roboports.
+---------------------------------------------------------------------------------------------------
 Version: 1.3.3
   Fixes:
     - Cleaned up all five locale files (English, German, Polish, Russian and Simplified Chinese) for Factorio 2.1: removed unused, obsolete and Lua-overridden entries, added the missing Plasma ammo category name and explicit item and recipe names across all active prototypes, repaired typo'd and misplaced keys (including Yuoki Cannon Shell, Medium Generator-S, Smart D-Left Mover and legacy module/fuel entries), filled in missing translations with distinct names for conversion and exchange recipes, normalized formatting and modifier labels, and removed the unused Crowdin configuration.
