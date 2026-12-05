@@ -255,7 +255,7 @@ data:extend({
         green = { 0.78125, 1.53125 },
       },
     },
-    circuit_wire_max_distance = 7.5,
+    circuit_wire_max_distance = default_circuit_wire_max_distance,
     default_available_logistic_output_signal = { type = "virtual", name = "signal-X" },
     default_total_logistic_output_signal = { type = "virtual", name = "signal-Y" },
     default_available_construction_output_signal = { type = "virtual", name = "signal-Z" },
