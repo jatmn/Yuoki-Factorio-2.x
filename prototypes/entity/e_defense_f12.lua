@@ -227,6 +227,7 @@ data:extend({
     icon = "__Yuoki__/graphics/entity/defense/gun2_icon.png",
     flags = { "placeable-player", "player-creation" },
     minable = { mining_time = 0.5, result = "y_turret_gun2f12" },
+    fast_replaceable_group = "ammo-turret",
     max_health = 1600,
     resistances = {
       { type = "physical", decrease = 4, percent = 70 },
@@ -242,6 +243,8 @@ data:extend({
     dying_explosion = "medium-explosion",
     inventory_size = 3,
     automated_ammo_count = 30,
+    circuit_connector = circuit_connector_definitions["gun-turret"],
+    circuit_wire_max_distance = default_circuit_wire_max_distance,
     folded_animation = (function()
       local res = util.table.deepcopy(turret_gun2f12)
       res.frame_count = 1
