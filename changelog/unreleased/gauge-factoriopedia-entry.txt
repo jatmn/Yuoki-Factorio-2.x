@@ -1,2 +1,0 @@
-  Bugfixes:
-    - Renamed the Gauge (Analog) recipe from y_gauge_analog to y_gauge (with save migration) so Factoriopedia merges the Gauge (Analog) item and recipe into a single entry while preserving productivity module support.

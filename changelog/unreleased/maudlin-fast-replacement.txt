@@ -1,2 +1,0 @@
-  Bugfixes:
-    - T-GUN "Maudlin" can now fast-replace the base-game Gun turret.
