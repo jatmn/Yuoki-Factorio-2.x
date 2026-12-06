@@ -1017,7 +1017,7 @@ data:extend({
   --ID:116
   {
     type = "recipe",
-    name = "y_gauge_analog",
+    name = "y_gauge",
     categories = { "crafting" },
     enabled = true,
     energy_required = 2.00,
