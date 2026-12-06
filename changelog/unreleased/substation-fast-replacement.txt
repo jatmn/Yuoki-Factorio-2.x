@@ -1,0 +1,2 @@
+  Bugfixes:
+    - The Modified Substation St-A and AEET Station now support fast replacement with the base-game substation and each other.
