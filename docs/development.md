@@ -126,8 +126,10 @@ The separate [Pullfrog workflow](pullfrog.md) retains its owner-command policy.
 engine stacks, inventories, filters, logistics, circuits and connected fluids.
 It also checks quality energy multipliers, the pump module slot, that a
 recipe-less Cimota Restructor keeps its build direction, and all ten
-generators below and above their minimum input temperatures. Failures produce
-`FAIL` log lines and a failing test result. Run with base + Yuoki, then repeat
+generators below and above their minimum input temperatures. Two small biters
+attack Vitduo walls to verify a single electric hit and at least ten beam ticks,
+including after the shock kills the injured biter. Failures produce `FAIL` log
+lines and a failing test result. Run with base + Yuoki, then repeat
 with Quality, Space Age + Quality, and Space Age without Quality.
 
 Build the package above, then use an isolated Factorio write-data directory:

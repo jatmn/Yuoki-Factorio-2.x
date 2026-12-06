@@ -1,0 +1,2 @@
+  Bugfixes:
+    - The Passive Vitduo Defense System's electric shock beam lasts long enough to see when an attacker hits the wall.
