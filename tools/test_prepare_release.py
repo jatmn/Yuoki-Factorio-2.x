@@ -212,6 +212,8 @@ class ReleaseTests(unittest.TestCase):
         self.git('config', 'user.email', 'release@example.test')
         self.git('config', 'user.name', 'Release test')
         self.git('branch', '-M', 'main')
+        info = self.root / 'info.json'
+        info.write_text(json.dumps({**json.loads(info.read_text()), 'date': '2026-10-30'}))
         fix = '  Bugfixes:\n    - Fix the washer.\n'
         new_feature = '  Features:\n    - Add a recipe.\n      Explain the new inputs.\n'
         self.write_pending('washer.txt', fix)
@@ -294,9 +296,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual((self.root / 'changelog.txt').read_text(), assembled)
             self.assertEqual((self.root / 'docs/CHANGELOG.md').read_text(), github_notes)
             self.assertEqual(self.git('ls-files', 'changelog/unreleased'), b'')
+            release_info = json.loads(self.git('show', 'HEAD:info.json'))
+            self.assertEqual(release_info['date'], '2026-12-05')
             archive = self.root / 'build/dist/Yuoki_1.3.2.zip'
             with zipfile.ZipFile(archive) as package:
                 self.assertEqual(package.read('Yuoki_1.3.2/changelog.txt').decode(), assembled)
+                self.assertEqual(json.loads(package.read('Yuoki_1.3.2/info.json')), release_info)
                 self.assertFalse(any('/changelog/' in name for name in package.namelist()))
             if expected_body == new_feature + fix:
                 self.git('switch', '-q', 'main')

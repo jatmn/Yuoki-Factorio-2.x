@@ -107,7 +107,9 @@ def category_order(category):
 
 
 def finalize(base, previous, day):
-    version = read_version()
+    metadata = release_source('info.json')
+    info = json.loads(metadata.read_bytes())
+    version = info['version']
     if not (version == json.loads(release_source(MANIFEST).read_bytes()).get('.') ==
             release_source('.github/version.txt').read_text().strip()):
         raise ValueError('info.json, Release Please manifest and version file must agree')
@@ -146,6 +148,9 @@ def finalize(base, previous, day):
     notes_for_version(text, version)
     consumed = [release_source(path) for path in fragment_paths()]
     changelog.write_bytes(text.encode('utf-8'))
+    if info.get('date') != day:
+        info['date'] = day
+        metadata.write_text(json.dumps(info, ensure_ascii=False, indent='\t') + '\n', encoding='utf-8')
     for path in consumed:
         path.unlink()
 
