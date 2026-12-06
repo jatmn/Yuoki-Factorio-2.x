@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Check release versions, build the installable ZIP and extract authored notes."""
+"""Check release versions and the player changelog, then build the installable ZIP."""
 import argparse
 import json
 from pathlib import Path
 import re
 
 from package import ROOT, pack, release_source
+from release_changelog import fragment_paths, notes_for_version
 from validate_package import validate
 
 
@@ -23,26 +24,12 @@ def prepare(tag, output):
     if info['factorio_version'] != '2.1':
         raise ValueError('This release workflow targets Factorio 2.1')
 
-    changelog = release_source('changelog.txt').read_text()
-    sections = re.split(r'^-{99}\n', changelog, flags=re.MULTILINE)
-    if sections[0].strip() or len(sections) < 2:
-        raise ValueError('Changelog must begin with the Factorio 99-dash separator')
-    section = sections[1].rstrip('\n')
-    lines = section.splitlines()
-    if not lines or lines[0] != f'Version: {version}':
-        raise ValueError('Newest changelog section must match the release version')
-    if any(line.startswith('Version:') for line in lines[1:]):
-        raise ValueError('Newest changelog section contains another Version header; check separators')
-    if not any(line.startswith('    - ') and line[6:].strip() for line in lines):
-        raise ValueError('Release changelog must contain authored entries')
-    # Preserve historical sections and the authors' wording. GitHub uses a text
-    # block because Factorio indentation has a different meaning in Markdown.
-    fence = '`' * max(3, max((len(m[0]) + 1 for m in re.finditer(r'`+', section)), default=3))
-    notes = f'{fence}text\n{section}\n{fence}\n'
+    notes_for_version(release_source('changelog.txt').read_text(), version)
+    if any(fragment_paths()):
+        raise ValueError('Finalize and consume all player notes before releasing')
     output.mkdir(parents=True, exist_ok=True)
     archive = pack(output)
     validate(output)
-    (output / 'release-notes.md').write_text(notes)
     return archive
 
 

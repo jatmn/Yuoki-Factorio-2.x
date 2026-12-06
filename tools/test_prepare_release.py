@@ -11,6 +11,7 @@ import unittest
 import zipfile
 
 from test_package import PackageSourceTests
+from test_ci_changes import workflow_block
 
 
 class ReleaseTests(unittest.TestCase):
@@ -18,7 +19,8 @@ class ReleaseTests(unittest.TestCase):
 
     def setUp(self):
         PackageSourceTests.setUp(self)
-        shutil.copy(Path(__file__).with_name('prepare_release.py'), self.root / 'tools')
+        for tool in ('prepare_release.py', 'release_changelog.py'):
+            shutil.copy(Path(__file__).with_name(tool), self.root / 'tools')
         info = json.loads((self.root / 'info.json').read_text())
         info.update(version='1.3.1', factorio_version='2.1', dependencies=['base >= 2.1.20'])
         (self.root / 'info.json').write_text(json.dumps(info))
@@ -36,16 +38,13 @@ class ReleaseTests(unittest.TestCase):
             '--tag', tag, '--output', str(self.output),
         ], cwd=self.root, capture_output=True, text=True)
 
-    def test_installable_zip_and_only_current_authored_notes(self):
+    def test_installable_zip_preserves_player_history(self):
         result = self.prepare()
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / 'Yuoki_1.3.1.zip') as archive:
             self.assertEqual(json.loads(archive.read('Yuoki_1.3.1/info.json'))['version'], '1.3.1')
             self.assertEqual(archive.read('Yuoki_1.3.1/changelog.txt').decode(), self.changelog)
             self.assertFalse(any('/.github/' in name or '/tools/' in name for name in archive.namelist()))
-        notes = (self.output / 'release-notes.md').read_text()
-        self.assertIn(self.notes, notes)
-        self.assertNotIn('Old history', notes)
         before = (self.output / 'Yuoki_1.3.1.zip').read_bytes()
         self.assertEqual(self.prepare().returncode, 0)
         self.assertEqual((self.output / 'Yuoki_1.3.1.zip').read_bytes(), before)
@@ -78,10 +77,9 @@ class ReleaseTests(unittest.TestCase):
         result = self.prepare('v1.3.2')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.output / 'Yuoki_1.3.2.zip').exists())
-        self.assertEqual(
-            (self.output / 'release-notes.md').read_text(),
-            '```text\nVersion: 1.3.2\n  Fixes:\n    - Next fix.\n```\n',
-        )
+        with zipfile.ZipFile(self.output / 'Yuoki_1.3.2.zip') as archive:
+            self.assertTrue(archive.read('Yuoki_1.3.2/changelog.txt').startswith(
+                b'-' * 99 + b'\nVersion: 1.3.2\n  Fixes:\n    - Next fix.\n'))
 
     def test_placeholder_notes_stop_before_build(self):
         for entry in ('', '   ', '\t'):
@@ -90,7 +88,7 @@ class ReleaseTests(unittest.TestCase):
                     self.changelog.replace('Restored graphics.', entry))
                 result = self.prepare()
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('must contain authored entries', result.stderr)
+                self.assertIn('must contain entries', result.stderr)
                 self.assertEqual(list(self.output.iterdir()), [])
 
     def test_malformed_newest_section_boundaries_stop_before_build(self):
@@ -121,8 +119,6 @@ class ReleaseTests(unittest.TestCase):
                 (self.root / 'changelog.txt').write_text(changelog)
                 result = self.prepare()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((self.output / 'release-notes.md').read_text(),
-                                 f'```text\n{notes}```\n')
                 with zipfile.ZipFile(self.output / 'Yuoki_1.3.1.zip') as archive:
                     self.assertEqual(archive.read('Yuoki_1.3.1/changelog.txt').decode(),
                                      changelog)
@@ -139,7 +135,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(package['release-type'], 'simple')
         self.assertEqual(package['initial-version'], '1.3.1')
         self.assertIs(package['include-component-in-tag'], False)
-        self.assertIs(package['skip-changelog'], True)
+        self.assertFalse(package.get('skip-changelog', False))
+        self.assertEqual(package['changelog-path'], 'docs/CHANGELOG.md')
+        self.assertEqual({row['type'] for row in package['changelog-sections'] if not row['hidden']},
+                         {'feat', 'fix', 'perf', 'refactor', 'docs', 'test', 'build', 'ci', 'chore', 'revert'})
         self.assertEqual(package['version-file'], '.github/version.txt')
         self.assertIn({'type': 'json', 'path': 'info.json', 'jsonpath': '$.version'},
                       package['extra-files'])
@@ -195,6 +194,211 @@ class ReleaseTests(unittest.TestCase):
                     '.github/workflows/release-please.yml').read_text()
         return workflow.split('      - name: ' + name + '\n', 1)[1].split('\n      - ', 1)[0]
 
+    def write_pending(self, name, body):
+        path = self.root / 'changelog/unreleased' / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        self.git('add', '--', str(path))
+        return path
+
+    def version_files(self, version):
+        info = self.root / 'info.json'
+        info.write_text(json.dumps({**json.loads(info.read_text()), 'version': version}))
+        (self.root / '.github/version.txt').write_text(f'{version}\n')
+        (self.root / '.github/.release-please-manifest.json').write_text(json.dumps({'.': version}))
+        self.git('add', 'info.json', '.github')
+
+    def test_workflow_finalizes_release_branch_and_refreshes_from_main(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        self.git('branch', '-M', 'main')
+        fix = '  Bugfixes:\n    - Fix the washer.\n'
+        new_feature = '  Features:\n    - Add a recipe.\n      Explain the new inputs.\n'
+        self.write_pending('washer.txt', fix)
+        self.write_pending('recipe.txt', new_feature)
+        self.git('commit', '-qm', 'feat: add a recipe')
+        self.git('init', '--bare', '-q', str(self.workspace / 'remote'))
+        self.git('remote', 'add', 'origin', str(self.workspace / 'remote'))
+        config = json.loads((Path(__file__).resolve().parents[1] /
+                             '.github/release-please-config.json').read_text())
+        github_notes = '# Changelog\n\n## 1.3.2\n\n- Add a recipe.\n'
+        branch = 'release-please--branches--main'
+        cli = self.workspace / 'gh'
+        cli.write_text(f'#!{sys.executable}\n' + textwrap.dedent('''\
+            import json, os, subprocess, sys
+            from pathlib import Path
+
+            branch = 'release-please--branches--main'
+            program = 'map(select(.isCrossRepository == false)) | .[0].headRefOid // empty'
+            expected = ['pr', 'list', '--base', 'main', '--head', branch, '--state', 'open',
+                        '--json', 'headRefOid,isCrossRepository', '--jq', program]
+            if sys.argv[1:] != expected:
+                sys.exit('Unexpected release PR query: ' + repr(sys.argv[1:]))
+            marker = Path(os.environ['LOOKUP_MARKER'])
+            if not marker.exists():
+                marker.touch()  # GitHub has not exposed the newly updated PR yet.
+                sys.exit(0)
+            oid = subprocess.check_output([
+                'git', 'ls-remote', 'origin', 'refs/heads/' + branch,
+            ], text=True).split()[0]
+            results = [{'headRefOid': 'f' * 40, 'isCrossRepository': True},
+                       {'headRefOid': oid, 'isCrossRepository': False}]
+            subprocess.run(['jq', '-r', program], input=json.dumps(results), text=True, check=True)
+            '''))
+        cli.chmod(0o755)
+        outputs = self.workspace / 'github-output'
+        marker = self.workspace / 'looked-up'
+        env = {**os.environ, 'BRANCH': branch, 'GITHUB_OUTPUT': str(outputs), 'EXPECT_PR': 'true',
+               'LOOKUP_MARKER': str(marker), 'RUNNER_TEMP': str(self.workspace),
+               'PATH': str(self.workspace) + os.pathsep + os.environ['PATH']}
+        previous = ''
+        for expected_body in (new_feature + fix, '  Info:\n    - No player-facing changes.\n'):
+            base = self.git('rev-parse', 'HEAD').decode().strip()
+            self.git('push', '-q', 'origin', 'main')
+            # The style-only merge leaves the release body unchanged. The pinned
+            # Release Please versions update that PR only with always-update.
+            if not previous or config.get('always-update'):
+                self.git('switch', '-qC', branch, base)
+                self.version_files('1.3.2')
+                markdown = self.root / 'docs/CHANGELOG.md'
+                markdown.parent.mkdir(exist_ok=True)
+                markdown.write_text(github_notes)
+                self.git('add', 'docs/CHANGELOG.md')
+                self.git('commit', '-qm', 'chore(main): release 1.3.2')
+                self.git('push', '-qf', 'origin', branch)
+                self.git('switch', '-q', 'main')
+            if previous:
+                self.git('update-ref', f'refs/remotes/origin/{branch}', previous)
+            else:
+                self.git('update-ref', '-d', f'refs/remotes/origin/{branch}')
+            outputs.write_text('')
+            marker.unlink(missing_ok=True)
+            env['GITHUB_SHA'] = base
+            for step in ('Check out the verified release PR head',
+                         'Assemble and validate the player changelog', 'Push finalized release notes'):
+                script = textwrap.dedent(self.workflow_step(step).split('        run: |\n', 1)[1])
+                # Fixed clock for the first preparation. The refresh must retain it.
+                script = script.replace('$(date -u +%F)', '2026-12-05' if not previous else '2026-12-06')
+                script = script.replace('sleep 5', 'true')
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script],
+                                        cwd=self.root, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if step == 'Check out the verified release PR head':
+                    values = dict(line.split('=', 1) for line in outputs.read_text().splitlines())
+                    self.assertIn('head', values, 'The expected release PR never reached finalization')
+                    env.update(PREVIOUS_HEAD=values['previous'], RELEASE_HEAD=values['head'])
+                    self.assertNotEqual(self.prepare('v1.3.2').returncode, 0)
+            previous = self.git('rev-parse', 'HEAD').decode().strip()
+            self.assertTrue(self.git('ls-remote', 'origin', f'refs/heads/{branch}').startswith(previous.encode()))
+            assembled = '-' * 99 + '\nVersion: 1.3.2\nDate: 2026-12-05\n' + expected_body + self.changelog
+            self.assertEqual((self.root / 'changelog.txt').read_text(), assembled)
+            self.assertEqual((self.root / 'docs/CHANGELOG.md').read_text(), github_notes)
+            self.assertEqual(self.git('ls-files', 'changelog/unreleased'), b'')
+            archive = self.root / 'build/dist/Yuoki_1.3.2.zip'
+            with zipfile.ZipFile(archive) as package:
+                self.assertEqual(package.read('Yuoki_1.3.2/changelog.txt').decode(), assembled)
+                self.assertFalse(any('/changelog/' in name for name in package.namelist()))
+            if expected_body == new_feature + fix:
+                self.git('switch', '-q', 'main')
+                self.git('rm', '-q', '-r', 'changelog')
+                self.git('commit', '-qm', 'style: withdraw the pending notes')
+
+    def test_ci_rejects_invalid_note_and_development_zip_excludes_fragments(self):
+        fragment = self.write_pending('washers.txt', 'Version: 1.3.2\n  Bugfixes:\n    - A fix.\n')
+        result = self.tool('release_changelog.py', '--check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('washers.txt:1', result.stderr)
+        fragment.write_text('  Bugfixes:\n    - A fix.\n')
+        duplicate = self.write_pending('duplicate.txt', '  Bugfixes:\n    - A fix.\n')
+        result = self.tool('release_changelog.py', '--check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('duplicate entry', result.stderr)
+        duplicate.unlink()
+        self.git('add', '--update', str(duplicate))
+        self.git('update-index', '--chmod=+x', str(fragment))
+        result = self.tool('release_changelog.py', '--check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('non-executable regular file', result.stderr)
+        self.git('update-index', '--chmod=-x', str(fragment))
+        result = self.tool('release_changelog.py', '--check')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.prepare().returncode, 0)
+        for name in ('package.py', 'validate_package.py'):
+            result = self.tool(name, '--output', str(self.output))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / 'Yuoki_1.3.1.zip') as package:
+            self.assertEqual(package.read('Yuoki_1.3.1/changelog.txt').decode(), self.changelog)
+            self.assertFalse(any('/changelog/' in name for name in package.namelist()))
+
+    def test_abandoned_release_notes_join_replacement_version(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        self.version_files('1.3.2')
+        failed = '  Bugfixes:\n    - Fix the washer.\n'
+        separator = '-' * 99 + '\n'
+        changelog = self.root / 'changelog.txt'
+        changelog.write_text(separator + 'Version: 1.3.2\nDate: 2026-11-30\n' + failed + self.changelog)
+        (self.root / '.github/.release-please-manifest.json').write_text('{".": "1.3.1"}\n')
+        follow_up = '  Features:\n    - Add a recipe.\n'
+        self.write_pending('recipe.txt', follow_up)
+        self.git('commit', '-qam', 'fix: recover from an unpublished release')
+        base = self.git('rev-parse', 'HEAD').decode().strip()
+        self.version_files('1.4.0')
+        result = self.tool('release_changelog.py', '--finalize-from', base, '--date', '2026-12-05')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(changelog.read_text(),
+                         separator + 'Version: 1.4.0\nDate: 2026-12-05\n' + follow_up + failed + self.changelog)
+        self.git('add', '--update')
+        result = self.prepare('v1.4.0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_empty_manifest_preserves_published_history_during_bootstrap(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        (self.root / '.github/.release-please-manifest.json').write_text('{}\n')
+        pending = '  Bugfixes:\n    - Fix the washer.\n'
+        self.write_pending('washer.txt', pending)
+        self.git('commit', '-qam', 'fix: prepare first automated release')
+        base = self.git('rev-parse', 'HEAD').decode().strip()
+        self.version_files('1.3.2')
+        result = self.tool('release_changelog.py', '--finalize-from', base, '--date', '2026-12-05')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'changelog.txt').read_text(),
+                         '-' * 99 + '\nVersion: 1.3.2\nDate: 2026-12-05\n' + pending + self.changelog)
+
+    def test_ci_allows_only_the_generated_markdown_rollback(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        markdown = self.root / 'docs/CHANGELOG.md'
+        markdown.parent.mkdir()
+        published = '# Changelog\n\n## 1.3.1\n\n- Released notes.\n'
+        markdown.write_text(published)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'chore: publish 1.3.1')
+        self.git('update-ref', 'refs/tags/v1.3.1', 'HEAD')
+        self.version_files('1.3.2')
+        markdown.write_text('# Changelog\n\n## 1.3.2\n\n- Unpublished notes.\n' + published)
+        self.git('commit', '-qam', 'chore: prepare 1.3.2')
+        base = self.git('rev-parse', 'HEAD').decode().strip()
+        script = workflow_block('ci.yml', 'Protect the assembled changelogs on main')
+        for mode, content, expected in (
+            ('1.3.2', published, 1),
+            ('1.3.1', published, 0),
+            ('1.3.1', published + '\n- Manual edit.\n', 1),
+        ):
+            with self.subTest(version=mode, expected=expected):
+                markdown.write_text(content)
+                (self.root / '.github/.release-please-manifest.json').write_text(json.dumps({'.': mode}))
+                self.git('commit', '-qam', 'docs: update release records')
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script],
+                                        cwd=self.root, env={**os.environ, 'BASE': base},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def tool(self, name, *args):
+        return subprocess.run([sys.executable, str(self.root / 'tools' / name), *args],
+                              cwd=self.root, capture_output=True, text=True)
+
     def test_build_does_not_inherit_release_token(self):
         workflow = (Path(__file__).resolve().parents[1] /
                     '.github/workflows/release-please.yml').read_text()
@@ -217,7 +421,7 @@ class ReleaseTests(unittest.TestCase):
         draft = {'isDraft': True, 'tagName': 'v1.3.1', 'targetCommitish': sha}
         dist = self.root / 'build/dist'
         dist.mkdir(parents=True)
-        for name in ('Yuoki_1.3.1.zip', 'SHA256SUMS', 'release-notes.md'):
+        for name in ('Yuoki_1.3.1.zip', 'SHA256SUMS'):
             (dist / name).touch()
         calls = self.workspace / 'calls.json'
         cli = self.workspace / 'gh'
@@ -244,8 +448,7 @@ class ReleaseTests(unittest.TestCase):
                 'view': ['release', 'view', 'v1.3.1', '--json', 'isDraft,targetCommitish,tagName'],
                 'upload': ['release', 'upload', 'v1.3.1', 'build/dist/Yuoki_1.3.1.zip',
                            'build/dist/SHA256SUMS', '--clobber'],
-                'edit': ['release', 'edit', 'v1.3.1', '--notes-file',
-                         'build/dist/release-notes.md', '--draft=false'],
+                'edit': ['release', 'edit', 'v1.3.1', '--draft=false'],
             }
             if len(args) < 2 or args != expected.get(args[1]):
                 sys.exit('Unexpected gh request: ' + repr(args))

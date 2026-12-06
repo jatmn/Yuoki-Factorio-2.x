@@ -24,7 +24,8 @@ jobs are reported under different names when they run or are skipped.
 | Python or `.ruff.toml` | Python AST syntax, Ruff lint and CI/Pullfrog/package regressions |
 | Release Please config, hidden manifest or version file | Python checks, including release-input contract validation |
 | Pullfrog helper or its tests | Python checks and actionlint |
-| Package builder or validator | Python checks and packaging |
+| Package builder, validator or player changelog tool | Python checks and packaging |
+| Player note fragments | Fragment validation and packaging |
 | Metadata, locale, graphics and other shipped files | Packaging |
 | `.luacheckrc` or `.stylua.toml` | Lua checks/configuration probes |
 | A workflow | actionlint, Python regressions and the affected validation workflow |
@@ -97,7 +98,7 @@ Pullfrog helper edits also retain workflow linting.
 `tools/package.py` builds `build/dist/Yuoki_<version>.zip` and `SHA256SUMS` from
 tracked release sources. Ordering, timestamps and file modes are deterministic.
 It preserves `Licence.txt`, `! Thank You !.txt`, gameplay sources, migrations,
-locale and graphics. It excludes hidden files, developer docs/tools/tests,
+locale and graphics. It excludes hidden files, developer docs/tools/tests, pending changelog fragments,
 contributor/agent guidance and generated output. Untracked files never ship;
 stage new release files before building a local development ZIP. Both package
 tools require regular source files contained within the checkout, including
