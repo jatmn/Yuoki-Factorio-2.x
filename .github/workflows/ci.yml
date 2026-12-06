@@ -42,7 +42,7 @@ jobs:
             # The initial installation has no base router: validate everything.
             printf '%s\n' lua=true python=true package=true workflows=true >> "$GITHUB_OUTPUT"
           fi
-      - name: Protect the assembled player changelog on main
+      - name: Protect the assembled changelogs on main
         if: >-
           github.event_name == 'pull_request' && github.base_ref == 'main' &&
           !(github.head_ref == 'release-please--branches--main' &&
@@ -54,6 +54,21 @@ jobs:
             echo '::error::Use changelog/unreleased/<name>.txt for player notes. The release PR updates changelog.txt.'
             exit 1
           fi
+          if git diff --quiet "$BASE" HEAD -- docs/CHANGELOG.md; then exit 0; fi
+
+          # Failed-release recovery can restore the generated changelog alongside the manifest.
+          manifest=.github/.release-please-manifest.json
+          if ! git diff --quiet "$BASE" HEAD -- "$manifest"; then
+            version=$(git show "HEAD:$manifest" | jq -r '.["."] // ""')
+            if [ -z "$version" ] && ! git cat-file -e HEAD:docs/CHANGELOG.md 2>/dev/null; then exit 0; fi
+            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+               git merge-base --is-ancestor "refs/tags/v$version" "$BASE" &&
+               git diff --quiet "refs/tags/v$version" HEAD -- docs/CHANGELOG.md; then
+              exit 0
+            fi
+          fi
+          echo '::error::The release PR generates docs/CHANGELOG.md. For an abandoned release, restore the changelog with the manifest.'
+          exit 1
 
   lua:
     name: Lua

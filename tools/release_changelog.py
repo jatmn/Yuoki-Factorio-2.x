@@ -125,8 +125,9 @@ def finalize(base, previous, day):
     prior_version = json.loads(read_at(base, 'info.json'))['version']
     published = json.loads(read_at(base, MANIFEST)).get('.')
     # Abandonment rolls back the manifest but keeps the failed release notes.
-    # Fold those consumed notes into the replacement release, even if its version changes.
-    if published != prior_version:
+    # With no published tag, a failed first proposal is replaced at the same version.
+    abandoned = prior_version == version if published is None else published != prior_version
+    if abandoned:
         failed_notes = notes_for_version(history, prior_version)
         _, history = split_changelog(history)
         body = ''.join(line for line in failed_notes.splitlines(keepends=True)

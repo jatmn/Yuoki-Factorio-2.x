@@ -56,7 +56,7 @@ Store a maintainer-owned fine-grained token as the repository's Actions secret
 `RELEASE_PLEASE_TOKEN`. Limit it to this repository and give it Contents,
 Issues and Pull requests read/write access. The dedicated token allows the
 release branch pushes to trigger CI. Release PR preparation fails if the token
-is missing or unusable.
+is missing or unusable. A normal run requires the token before publication.
 
 CI requires the player changelog version to match the proposed version. The
 initial Release Please commit can fail this check while the workflow is still
@@ -73,7 +73,8 @@ replaces incomplete assets and publishes only after validation. An already
 published release is rejected. Normal runs pause while a versioned release
 draft remains unpublished, so they cannot propose another release using that
 unfinished release's history. Retry never substitutes newer main-branch code.
-A blank manual input resumes normal Release Please operation.
+A retry only publishes the recorded draft. Run with a blank input to prepare
+or refresh the next release PR.
 
 Normal runs and retries have separate workflow admission groups and share one
 release job lock. A later push cannot replace an admitted retry waiting for that

@@ -11,6 +11,7 @@ import unittest
 import zipfile
 
 from test_package import PackageSourceTests
+from test_ci_changes import workflow_block
 
 
 class ReleaseTests(unittest.TestCase):
@@ -224,15 +225,32 @@ class ReleaseTests(unittest.TestCase):
         branch = 'release-please--branches--main'
         cli = self.workspace / 'gh'
         cli.write_text(f'#!{sys.executable}\n' + textwrap.dedent('''\
-            import os, subprocess
-            print(subprocess.check_output([
-                'git', 'ls-remote', 'origin', 'refs/heads/' + os.environ['BRANCH'],
-            ], text=True).split()[0])
+            import json, os, subprocess, sys
+            from pathlib import Path
+
+            branch = 'release-please--branches--main'
+            program = 'map(select(.isCrossRepository == false)) | .[0].headRefOid // empty'
+            expected = ['pr', 'list', '--base', 'main', '--head', branch, '--state', 'open',
+                        '--json', 'headRefOid,isCrossRepository', '--jq', program]
+            if sys.argv[1:] != expected:
+                sys.exit('Unexpected release PR query: ' + repr(sys.argv[1:]))
+            marker = Path(os.environ['LOOKUP_MARKER'])
+            if not marker.exists():
+                marker.touch()  # GitHub has not exposed the newly updated PR yet.
+                sys.exit(0)
+            oid = subprocess.check_output([
+                'git', 'ls-remote', 'origin', 'refs/heads/' + branch,
+            ], text=True).split()[0]
+            results = [{'headRefOid': 'f' * 40, 'isCrossRepository': True},
+                       {'headRefOid': oid, 'isCrossRepository': False}]
+            subprocess.run(['jq', '-r', program], input=json.dumps(results), text=True, check=True)
             '''))
         cli.chmod(0o755)
         outputs = self.workspace / 'github-output'
-        env = {**os.environ, 'BRANCH': branch, 'GITHUB_OUTPUT': str(outputs),
-               'RUNNER_TEMP': str(self.workspace), 'PATH': str(self.workspace) + os.pathsep + os.environ['PATH']}
+        marker = self.workspace / 'looked-up'
+        env = {**os.environ, 'BRANCH': branch, 'GITHUB_OUTPUT': str(outputs), 'EXPECT_PR': 'true',
+               'LOOKUP_MARKER': str(marker), 'RUNNER_TEMP': str(self.workspace),
+               'PATH': str(self.workspace) + os.pathsep + os.environ['PATH']}
         previous = ''
         for expected_body in (new_feature + fix, '  Info:\n    - No player-facing changes.\n'):
             base = self.git('rev-parse', 'HEAD').decode().strip()
@@ -254,17 +272,20 @@ class ReleaseTests(unittest.TestCase):
             else:
                 self.git('update-ref', '-d', f'refs/remotes/origin/{branch}')
             outputs.write_text('')
+            marker.unlink(missing_ok=True)
             env['GITHUB_SHA'] = base
             for step in ('Check out the verified release PR head',
                          'Assemble and validate the player changelog', 'Push finalized release notes'):
                 script = textwrap.dedent(self.workflow_step(step).split('        run: |\n', 1)[1])
                 # Fixed clock for the first preparation. The refresh must retain it.
                 script = script.replace('$(date -u +%F)', '2026-12-05' if not previous else '2026-12-06')
+                script = script.replace('sleep 5', 'true')
                 result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script],
                                         cwd=self.root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 if step == 'Check out the verified release PR head':
                     values = dict(line.split('=', 1) for line in outputs.read_text().splitlines())
+                    self.assertIn('head', values, 'The expected release PR never reached finalization')
                     env.update(PREVIOUS_HEAD=values['previous'], RELEASE_HEAD=values['head'])
                     self.assertNotEqual(self.prepare('v1.3.2').returncode, 0)
             previous = self.git('rev-parse', 'HEAD').decode().strip()
@@ -330,6 +351,49 @@ class ReleaseTests(unittest.TestCase):
         self.git('add', '--update')
         result = self.prepare('v1.4.0')
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_empty_manifest_preserves_published_history_during_bootstrap(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        (self.root / '.github/.release-please-manifest.json').write_text('{}\n')
+        pending = '  Bugfixes:\n    - Fix the washer.\n'
+        self.write_pending('washer.txt', pending)
+        self.git('commit', '-qam', 'fix: prepare first automated release')
+        base = self.git('rev-parse', 'HEAD').decode().strip()
+        self.version_files('1.3.2')
+        result = self.tool('release_changelog.py', '--finalize-from', base, '--date', '2026-12-05')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'changelog.txt').read_text(),
+                         '-' * 99 + '\nVersion: 1.3.2\nDate: 2026-12-05\n' + pending + self.changelog)
+
+    def test_ci_allows_only_the_generated_markdown_rollback(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        markdown = self.root / 'docs/CHANGELOG.md'
+        markdown.parent.mkdir()
+        published = '# Changelog\n\n## 1.3.1\n\n- Released notes.\n'
+        markdown.write_text(published)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'chore: publish 1.3.1')
+        self.git('update-ref', 'refs/tags/v1.3.1', 'HEAD')
+        self.version_files('1.3.2')
+        markdown.write_text('# Changelog\n\n## 1.3.2\n\n- Unpublished notes.\n' + published)
+        self.git('commit', '-qam', 'chore: prepare 1.3.2')
+        base = self.git('rev-parse', 'HEAD').decode().strip()
+        script = workflow_block('ci.yml', 'Protect the assembled changelogs on main')
+        for mode, content, expected in (
+            ('1.3.2', published, 1),
+            ('1.3.1', published, 0),
+            ('1.3.1', published + '\n- Manual edit.\n', 1),
+        ):
+            with self.subTest(version=mode, expected=expected):
+                markdown.write_text(content)
+                (self.root / '.github/.release-please-manifest.json').write_text(json.dumps({'.': mode}))
+                self.git('commit', '-qam', 'docs: update release records')
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script],
+                                        cwd=self.root, env={**os.environ, 'BASE': base},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def tool(self, name, *args):
         return subprocess.run([sys.executable, str(self.root / 'tools' / name), *args],
