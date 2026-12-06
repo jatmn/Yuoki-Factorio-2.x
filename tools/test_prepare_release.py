@@ -218,6 +218,9 @@ class ReleaseTests(unittest.TestCase):
         self.git('commit', '-qm', 'feat: add a recipe')
         self.git('init', '--bare', '-q', str(self.workspace / 'remote'))
         self.git('remote', 'add', 'origin', str(self.workspace / 'remote'))
+        config = json.loads((Path(__file__).resolve().parents[1] /
+                             '.github/release-please-config.json').read_text())
+        github_notes = '# Changelog\n\n## 1.3.2\n\n- Add a recipe.\n'
         branch = 'release-please--branches--main'
         cli = self.workspace / 'gh'
         cli.write_text(f'#!{sys.executable}\n' + textwrap.dedent('''\
@@ -234,12 +237,18 @@ class ReleaseTests(unittest.TestCase):
         for expected_body in (new_feature + fix, '  Info:\n    - No player-facing changes.\n'):
             base = self.git('rev-parse', 'HEAD').decode().strip()
             self.git('push', '-q', 'origin', 'main')
-            # Model Release Please regenerating its commit directly on main.
-            self.git('switch', '-qC', branch, base)
-            self.version_files('1.3.2')
-            self.git('commit', '-qm', 'chore(main): release 1.3.2')
-            self.git('push', '-qf', 'origin', branch)
-            self.git('switch', '-q', 'main')
+            # The style-only merge leaves the release body unchanged. The pinned
+            # Release Please versions update that PR only with always-update.
+            if not previous or config.get('always-update'):
+                self.git('switch', '-qC', branch, base)
+                self.version_files('1.3.2')
+                markdown = self.root / 'docs/CHANGELOG.md'
+                markdown.parent.mkdir(exist_ok=True)
+                markdown.write_text(github_notes)
+                self.git('add', 'docs/CHANGELOG.md')
+                self.git('commit', '-qm', 'chore(main): release 1.3.2')
+                self.git('push', '-qf', 'origin', branch)
+                self.git('switch', '-q', 'main')
             if previous:
                 self.git('update-ref', f'refs/remotes/origin/{branch}', previous)
             else:
@@ -262,6 +271,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(self.git('ls-remote', 'origin', f'refs/heads/{branch}').startswith(previous.encode()))
             assembled = '-' * 99 + '\nVersion: 1.3.2\nDate: 2026-12-05\n' + expected_body + self.changelog
             self.assertEqual((self.root / 'changelog.txt').read_text(), assembled)
+            self.assertEqual((self.root / 'docs/CHANGELOG.md').read_text(), github_notes)
             self.assertEqual(self.git('ls-files', 'changelog/unreleased'), b'')
             archive = self.root / 'build/dist/Yuoki_1.3.2.zip'
             with zipfile.ZipFile(archive) as package:
@@ -270,7 +280,7 @@ class ReleaseTests(unittest.TestCase):
             if expected_body == new_feature + fix:
                 self.git('switch', '-q', 'main')
                 self.git('rm', '-q', '-r', 'changelog')
-                self.git('commit', '-qm', 'docs: withdraw the pending notes')
+                self.git('commit', '-qm', 'style: withdraw the pending notes')
 
     def test_ci_rejects_invalid_note_and_development_zip_excludes_fragments(self):
         fragment = self.write_pending('washers.txt', 'Version: 1.3.2\n  Bugfixes:\n    - A fix.\n')
@@ -284,6 +294,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('duplicate entry', result.stderr)
         duplicate.unlink()
         self.git('add', '--update', str(duplicate))
+        self.git('update-index', '--chmod=+x', str(fragment))
+        result = self.tool('release_changelog.py', '--check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('non-executable regular file', result.stderr)
+        self.git('update-index', '--chmod=-x', str(fragment))
         result = self.tool('release_changelog.py', '--check')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(self.prepare().returncode, 0)

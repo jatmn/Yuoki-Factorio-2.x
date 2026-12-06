@@ -57,15 +57,14 @@ def read_version():
 
 def fragment_paths(commit=None):
     if commit is None:
-        entries = git('ls-files', '-z', '--', FRAGMENTS)
+        entries = git('ls-files', '--stage', '-z', '--', FRAGMENTS)
     else:
         entries = git('ls-tree', '-r', '-z', commit, '--', FRAGMENTS)
     for entry in filter(None, entries.split(b'\0')):
-        if commit is not None:
-            metadata, entry = entry.split(b'\t', 1)
-            if not metadata.startswith(b'100644 blob '):
-                raise ValueError(f'Player note must be a regular text file: {os.fsdecode(entry)}')
+        metadata, entry = entry.split(b'\t', 1)
         path = os.fsdecode(entry)
+        if not metadata.startswith(b'100644 '):
+            raise ValueError(f'Player note must be a non-executable regular file: {path}')
         note = PurePosixPath(path)
         if note.parent.as_posix() != FRAGMENTS or note.suffix != '.txt':
             raise ValueError(f'Expected {FRAGMENTS}/<name>.txt: {path}')

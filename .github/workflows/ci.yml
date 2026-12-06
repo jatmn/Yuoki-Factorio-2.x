@@ -70,7 +70,11 @@ jobs:
   package:
     name: Package
     needs: changes
-    if: needs.changes.outputs.package == 'true'
+    # A same-version release recovery can change only the manifest and Markdown.
+    if: >-
+      needs.changes.outputs.package == 'true' ||
+      (github.base_ref == 'main' && github.head_ref == 'release-please--branches--main' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     uses: ./.github/workflows/package.yml
 
   actionlint:
