@@ -42,6 +42,18 @@ jobs:
             # The initial installation has no base router: validate everything.
             printf '%s\n' lua=true python=true package=true workflows=true >> "$GITHUB_OUTPUT"
           fi
+      - name: Protect the assembled player changelog on main
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          !(github.head_ref == 'release-please--branches--main' &&
+            github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE" HEAD -- changelog.txt; then
+            echo '::error::Use changelog/unreleased/<name>.txt for player notes. The release PR updates changelog.txt.'
+            exit 1
+          fi
 
   lua:
     name: Lua

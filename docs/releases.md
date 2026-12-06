@@ -1,44 +1,46 @@
 # Releasing Yuoki
 
 The **Release Please** workflow maintains a **draft release PR** on `main`.
-Continue merging normal changes and adding player-facing entries to
-`changelog.txt` while that PR is open. No release is published until you mark
-the release PR ready and merge it.
+Continue merging normal changes while that PR is open. Mark the release PR
+ready and merge it when you want to publish.
 
-## First release: 1.3.1
+## Write changelog entries
 
-The empty manifest means Release Please has not published this repository yet.
-`initial-version: 1.3.1` fixes the first proposed version even if more features
-arrive before release. The bootstrap boundary is
-`50ea38b9703a13e8644c3bcfe6e400b3bf2b4a5c`, the completed 1.3.0 merge,
-immediately before the graphics fixes in #21. Earlier history is excluded.
-After the first release, Release Please uses its published release and manifest
-to calculate subsequent versions from Conventional Commits. There is no
-permanent `release-as` override to remove.
+Use Conventional Commit PR titles such as `fix: restore washer fluid paths`.
+Release Please uses those titles to generate `docs/CHANGELOG.md` and the GitHub
+release notes. It calculates the version from the published release and updates
+`info.json`, `.github/version.txt` and the Release Please manifest together.
 
-Release Please updates `info.json`, `.github/version.txt` and
-`.github/.release-please-manifest.json` in its PR. It does **not** rewrite
-`changelog.txt` or create a second generated changelog. Its PR body summarizes
-Conventional Commits; published release notes use only the matching newest
-author-written section of `changelog.txt`.
+For a player-facing change, add a new file named for the change under
+`changelog/unreleased/`. Use two spaces before the category, four before each
+bullet and six before a continuation line. A file named `washer-fluid-paths.txt`
+could contain the following:
+
+```text
+  Bugfixes:
+    - Restored the washer's fluid paths for acid neutralization.
+```
+
+Leave `Version:` and `Date:` headers, `changelog.txt`, and `docs/CHANGELOG.md`
+to the release workflow. Separate files let independent changes merge without
+conflicting on the changelog. Changes that players do not need to see can omit
+a fragment.
 
 ## Maintainer sequence
 
-1. Merge normal PRs using Conventional Commit titles (`fix:`, `feat:`, etc.).
-   Authors add entries to the current unreleased section of `changelog.txt`.
-2. Inspect the draft release PR, including the proposed version. For subsequent
-   releases, create/update the newest changelog section to match that version
-   and keep the release date current. The historic `info.json.date` field is
-   descriptive metadata; Factorio does not require it for loading.
-3. Mark the release PR ready, review checks and merge when ready to publish.
-   If checks are missing or awaiting approval, follow
-   [Release PR checks](#release-pr-checks) before merging.
+1. Merge normal PRs with their player note fragments.
+2. Wait for the release workflow to assemble the fragments under the proposed
+   version in `changelog.txt` and remove the consumed files on the release PR.
+   Further merges refresh the notes and preserve the first UTC preparation date
+   for that version. A release with no fragments gets an explicit player note.
+3. Review both changelogs and a passing **CI result** on the finalized commit.
+   Mark the PR ready and merge when ready to publish.
    Keep Release Please's branch, title/body structure and autorelease labels.
 4. The workflow creates an unpublished GitHub draft, checks out the exact
    release merge commit, requires tag/manifest/metadata/changelog agreement,
    builds and validates the ZIP, uploads it with `SHA256SUMS`, and publishes.
-   Older changelog sections remain inside the mod but are absent from that
-   GitHub release's notes.
+   The ZIP contains the entire player changelog. GitHub displays the current
+   generated Conventional Commit notes.
 
 Download the release asset **`Yuoki_1.3.1.zip`** (or the corresponding later
 version) and copy it unchanged into Factorio's mods directory. GitHub's automatic
@@ -48,21 +50,19 @@ Existing incompatible mods listed there still cannot be enabled alongside Yuoki.
 
 ## Release failures and recovery
 
-### Release PR checks
+### Release PR credentials and checks
 
-When `RELEASE_PLEASE_TOKEN` is unset, the workflow uses `github.token`
-(`GITHUB_TOKEN`). Checks on PRs created or updated with that token do not run
-automatically: [GitHub documents an approval-required state](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)
-for these PR events. If the PR shows **Approve workflows to run**, a maintainer
-with write access must select it. If no CI run appears, close and reopen the
-unmerged release PR yourself in GitHub; this repository's CI includes the
-[`pull_request` `reopened` event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+Store a maintainer-owned fine-grained token as the repository's Actions secret
+`RELEASE_PLEASE_TOKEN`. Limit it to this repository and give it Contents,
+Issues and Pull requests read/write access. The dedicated token allows the
+release branch pushes to trigger CI. Release PR preparation fails if the token
+is missing or unusable.
 
-Wait for CI to finish and review its results for the latest release PR commit
-before merging. Recheck after each Release Please update; results for an older
-commit are insufficient. CI selects checks from the changed files, so unrelated
-jobs may be skipped. The publication workflow validates the package **after
-merge**; that does not supply pre-merge CI results.
+CI requires the player changelog version to match the proposed version. The
+initial Release Please commit can fail this check while the workflow is still
+assembling the notes. Wait for the finalizing commit and its CI result. If
+finalization fails, fix the reported problem and rerun Release Please on
+`main` with `retry_tag` blank.
 
 ### Retry an unpublished release
 
@@ -114,14 +114,16 @@ during recovery.
    retain/add `autorelease: tagged`. Release Please normally made this label
    transition when it created the draft, before our build ran. Removing any
    leftover pending label prevents it from recreating the abandoned release.
-3. Open a normal corrective PR against `main`, containing the source fix and
-   restoring `.github/.release-please-manifest.json` to the last **actually
-   published** release. For a failed first 1.3.1 release with nothing published,
+3. Open a normal corrective PR against `main` with the source fix. Restore
+   `docs/CHANGELOG.md` to its state at the last published tag so Release Please
+   can generate a fresh section. Restore `.github/.release-please-manifest.json`
+   to the last **actually published** release. For a failed first 1.3.1 release
+   with nothing published,
    replace the file with `{}`. If 1.3.1 was published and 1.3.2 failed, replace
    it with `{".": "1.3.1"}`. Determine that previous version from the published
    GitHub release and its tag, not from the advanced manifest or `info.json`.
-   Leave `info.json`, `.github/version.txt` and the newest authored changelog
-   section at the failed version for now; step 5 reconciles the new proposal.
+   Keep `info.json`, `.github/version.txt` and the changelog at the failed
+   version so the next proposal can carry forward its consumed player notes.
    Use a `fix:` corrective PR title and review
    and merge the correction. Leave the failed draft in place during this step:
    the normal workflow is expected to stop at its unpublished-draft guard.
@@ -142,10 +144,10 @@ during recovery.
    Please propose a new draft PR from the previous published boundary, or the
    original bootstrap boundary for the first release. Inspect the replacement
    PR's calculated version. For example, after published 1.3.1 and failed 1.3.2,
-   a new `feat:` can make the replacement 1.4.0. Before merging, update the
-   newest authored changelog section to that final proposed version and include
-   all unreleased changes. Verify that the PR's manifest, `info.json`, version
-   file and changelog agree; rerun release preparation on the PR checkout.
+   a new `feat:` can make the replacement 1.4.0. The workflow combines the
+   failed release's player notes with any new fragments under the proposed
+   version. Verify that the PR's manifest, `info.json`, version file and
+   changelog agree and the generated notes cover the corrected release.
    Recheck this agreement after further normal merges update the proposal.
    Mark ready and merge only when the correction is ready.
    That new release PR merge supplies the new immutable packaging commit.
@@ -160,6 +162,7 @@ contains the proposed version:
 
 ```sh
 python3 tools/test_prepare_release.py
+python3 tools/release_changelog.py --check
 python3 tools/prepare_release.py --tag v1.3.1
 ```
 
@@ -174,7 +177,7 @@ build development ZIPs without requiring a merged release manifest.
   version components in 0–65535 and explicit `factorio_version: "2.1"`.
   The enclosing folder's name is unrestricted by Factorio; our builder uses
   `Yuoki_<version>/` consistently. Dependencies in `info.json` also apply.
-- [Factorio changelog format](https://lua-api.factorio.com/2.1.24/auxiliary/changelog-format.html):
+- [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html):
   the in-game history uses 99-dash separators, version lines, two-space
   categories and four-space bullet entries. Existing historical text is
   preserved. Release preparation checks the current section/version; it does

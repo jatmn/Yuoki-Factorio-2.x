@@ -15,9 +15,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and validate the mod ZIP
+        env:
+          RELEASE_PR: ${{ github.head_ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
-          python3 tools/package.py
-          python3 tools/validate_package.py
+          if [ "$RELEASE_PR" = true ]; then
+            python3 tools/prepare_release.py --tag "v$(cat .github/version.txt)"
+          else
+            python3 tools/release_changelog.py --check
+            python3 tools/package.py
+            python3 tools/validate_package.py
+          fi
       - name: Attach mod and checksum
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

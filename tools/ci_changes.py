@@ -31,7 +31,8 @@ def classify(paths):
             part.startswith('.') or part in {'build', '__pycache__'} for part in parts
         )
         if shipped or path in {
-            'tools/package.py', 'tools/validate_package.py', '.github/workflows/package.yml'
+            'tools/package.py', 'tools/validate_package.py', 'tools/release_changelog.py',
+            '.github/workflows/package.yml',
         }:
             checks['package'] = True
     return checks

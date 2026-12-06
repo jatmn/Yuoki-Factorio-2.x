@@ -187,6 +187,8 @@ class RoutingTests(unittest.TestCase):
             (['.github/.release-please-manifest.json'], {'python'}),
             (['.github/version.txt'], {'python'}),
             (['tools/package.py', 'tools/validate_package.py'], {'python', 'package'}),
+            (['tools/release_changelog.py'], {'python', 'package'}),
+            (['changelog/unreleased/washer.txt'], {'package'}),
             (['info.json', 'locale/en/yuoki.cfg', 'graphics/new.png'], {'package'}),
             (['README.md', 'NOTICE', 'graphics/README.md'], {'package'}),
             (['docs/development.md', 'AGENTS.md', 'CONTRIBUTING.md'], set()),
