@@ -688,21 +688,17 @@ data:extend({
       {
         volume = 200,
         production_type = "output",
-        base_area = 60,
-        base_level = 1,
         pipe_connections = {
           --{type="input", position = {0, 2}}, {type="input", position = { 0, -2}},
-          { flow_direction = "output", direction = defines.direction.north, position = { 1, 0 } },
-          { flow_direction = "output", direction = defines.direction.north, position = { -1, 0 } },
+          { flow_direction = "output", direction = defines.direction.east, position = { 1, 0 } },
+          { flow_direction = "output", direction = defines.direction.west, position = { -1, 0 } },
         },
       },
       {
         volume = 200,
         production_type = "input",
-        base_area = 60,
-        base_level = -1,
         pipe_connections = {
-          { flow_direction = "input", direction = defines.direction.north, position = { 0, 1 } },
+          { flow_direction = "input", direction = defines.direction.south, position = { 0, 1 } },
           { flow_direction = "input", direction = defines.direction.north, position = { 0, -1 } },
           --{type="output", position = {2, 0}}, {type="output", position = {-2,  0}},
         },
