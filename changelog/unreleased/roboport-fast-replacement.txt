@@ -1,0 +1,2 @@
+  Bugfixes:
+    - The YI Roboport can now fast-replace base-game roboports.
