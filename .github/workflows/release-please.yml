@@ -146,7 +146,6 @@ jobs:
           BRANCH: release-please--branches--main
           EXPECT_PR: ${{ steps.proposal.outputs.prs_created }}
         run: |
-          previous=$(git rev-parse --verify -q "refs/remotes/origin/$BRANCH" || true)
           pr_head() {
             gh pr list --base main --head "$BRANCH" --state open \
               --json headRefOid,isCrossRepository --jq 'map(select(.isCrossRepository == false)) | .[0].headRefOid // empty'
@@ -185,15 +184,38 @@ jobs:
             esac
           done < "$RUNNER_TEMP/release-diff"
           git switch --detach "$head"
-          printf 'head=%s\nprevious=%s\n' "$head" "$previous" >> "$GITHUB_OUTPUT"
+          printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
 
       - name: Assemble and validate the player changelog
         if: steps.release_branch.outputs.head != ''
-        env:
-          PREVIOUS_HEAD: ${{ steps.release_branch.outputs.previous }}
         run: |
-          python3 tools/release_changelog.py --finalize-from "$GITHUB_SHA" \
-            --previous-head "$PREVIOUS_HEAD" --date "$(date -u +%F)"
+          # Last refresh wins. The tool writes today in the configured timezone
+          # (America/Los_Angeles unless tools/release-metadata.json overrides it)
+          # into the newest changelog section and info.json. This job does not
+          # pass a day. Older sections stay as recorded.
+          notes="$(mktemp -d "$RUNNER_TEMP/player-notes.XXXXXX")"
+          git show "$GITHUB_SHA:changelog.txt" > "$notes/changelog.txt"
+          git show "$GITHUB_SHA:info.json" > "$notes/info.json"
+          mkdir -p "$notes/.github"
+          git show "$GITHUB_SHA:.github/.release-please-manifest.json" > "$notes/.github/.release-please-manifest.json"
+          # -z keeps the original path. A quoted non-ASCII name is still a valid note.
+          git ls-tree -r -z "$GITHUB_SHA" -- changelog/unreleased > "$RUNNER_TEMP/note-list"
+          while IFS= read -r -d '' entry; do
+            [ -n "$entry" ] || continue
+            mode="${entry%%$'\t'*}"
+            path="${entry#*$'\t'}"
+            case "$path" in
+              changelog/unreleased/*.txt) ;;
+              *) echo "::error::Unexpected player-note path: $path"; exit 1 ;;
+            esac
+            case "$mode" in
+              '100644 blob '*) ;;
+              *) echo "::error::Player notes must be a regular file: $path"; exit 1 ;;
+            esac
+            mkdir -p "$notes/$(dirname "$path")"
+            git show "$GITHUB_SHA:$path" > "$notes/$path"
+          done < "$RUNNER_TEMP/note-list"
+          python3 tools/release_metadata.py --notes-from "$notes"
           git add --update
           python3 tools/prepare_release.py --tag "v$(cat .github/version.txt)"
           if git diff --cached --quiet; then exit 0; fi

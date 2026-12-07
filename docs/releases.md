@@ -31,8 +31,11 @@ a fragment.
 1. Merge normal PRs with their player note fragments.
 2. Wait for the release workflow to assemble the fragments under the proposed
    version in `changelog.txt` and remove the consumed files on the release PR.
-   Further merges refresh the notes and preserve the first UTC preparation date
-   for that version. A release with no fragments gets an explicit player note.
+   Each refresh stamps today in `America/Los_Angeles` (`YYYY-MM-DD`) on that
+   newest section and on the top-level `date` in `info.json`, adding the key
+   when it is missing. A later refresh overwrites both. Older released sections
+   stay as they were published. Versions 1.3.2 and 1.3.3 have no date; they are
+   not backfilled. A release with no fragments gets an explicit player note.
 3. Review both changelogs and a passing **CI result** on the finalized commit.
    Mark the PR ready and merge when ready to publish.
    Keep Release Please's branch, title/body structure and autorelease labels.
@@ -164,8 +167,21 @@ contains the proposed version:
 ```sh
 python3 tools/test_prepare_release.py
 python3 tools/release_changelog.py --check
+python3 tools/release_metadata.py --notes-from /path/to/main-snapshot
 python3 tools/prepare_release.py --tag v1.3.1
 ```
+
+`tools/release_metadata.py` is the command the other Factorio repos run. It
+reads the assembled notes from `tools/release_changelog.py`. Paths default to
+this Release Please layout except the manifest, which is
+`.github/.release-please-manifest.json` in `tools/release-metadata.json`. The
+timezone defaults to `America/Los_Angeles`. The release workflow calls
+`tools/release_metadata.py --notes-from` and does not pass a day, so a timezone
+in that config file is the one that is used. `--date` overrides the day.
+`--now` supplies a timezone-aware instant when `--date` is omitted. A local
+retry without `--notes-from` copies a prepared `YYYY-MM-DD` into `info.json`
+and does not pick a new day. When that section has no copyable day, the retry
+removes a stale `info.json` date and leaves the changelog text as written.
 
 The existing `tools/package.py` / `tools/validate_package.py` commands still
 build development ZIPs without requiring a merged release manifest.
@@ -181,8 +197,14 @@ build development ZIPs without requiring a merged release manifest.
 - [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html):
   the in-game history uses 99-dash separators, version lines, two-space
   categories and four-space bullet entries. Existing historical text is
-  preserved. Release preparation checks the current section/version; it does
-  not claim to lint every historical entry.
+  preserved. Release preparation checks the current section and version. Stable
+  packaging requires `info.json`'s `date` to match a real `YYYY-MM-DD` on the
+  newest section only. A blank `Date:` line is treated as missing. Another
+  Factorio date, such as `30. 10. 2026`, can stay on that newest section and
+  does not require `info.json` to gain a date. Older sections are not required
+  to have a date: 1.3.2 and 1.3.3 were published without one and are not
+  backfilled. It does not
+  claim to lint every historical entry.
 
 ZIP validation checks tracked membership, exact source bytes, required notices,
 CRC and checksum. It does not replace Factorio engine, save or graphics testing

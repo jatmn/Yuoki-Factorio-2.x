@@ -7,6 +7,7 @@ import re
 
 from package import ROOT, pack, release_source
 from release_changelog import fragment_paths, notes_for_version
+from release_metadata import require_stable_dates
 from validate_package import validate
 
 
@@ -24,7 +25,11 @@ def prepare(tag, output):
     if info['factorio_version'] != '2.1':
         raise ValueError('This release workflow targets Factorio 2.1')
 
-    notes_for_version(release_source('changelog.txt').read_text(), version)
+    changelog = release_source('changelog.txt').read_text()
+    notes_for_version(changelog, version)
+    # Only the newest section must carry a date. Older released sections, including
+    # 1.3.2 and 1.3.3, are left as published.
+    require_stable_dates(info, changelog)
     if any(fragment_paths()):
         raise ValueError('Finalize and consume all player notes before releasing')
     output.mkdir(parents=True, exist_ok=True)
