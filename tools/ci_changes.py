@@ -15,7 +15,9 @@ def classify(paths):
             '.luacheckrc', '.stylua.toml', '.github/workflows/lua.yml'
         }:
             checks['lua'] = True
-        if path.endswith('.py') or path in {'.ruff.toml', '.github/workflows/python.yml'}:
+        if path.endswith('.py') or path in {
+            '.ruff.toml', '.github/workflows/python.yml', 'tools/release-metadata.json',
+        }:
             checks['python'] = True
         if path in {'.github/release-please-config.json',
                     '.github/.release-please-manifest.json', '.github/version.txt'}:
@@ -32,6 +34,7 @@ def classify(paths):
         )
         if shipped or path in {
             'tools/package.py', 'tools/validate_package.py', 'tools/release_changelog.py',
+            'tools/release_metadata.py', 'tools/release-metadata.json',
             '.github/workflows/package.yml',
         }:
             checks['package'] = True

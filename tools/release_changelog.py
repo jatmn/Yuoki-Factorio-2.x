@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Validate pending Factorio notes and assemble them on the release branch."""
+"""Validate pending Factorio notes and assemble them for the release metadata tool."""
 import argparse
-from datetime import date, datetime, timezone
 import json
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
@@ -12,7 +11,6 @@ from package import ROOT, release_source
 
 SEPARATOR = '-' * 99 + '\n'
 FRAGMENTS = 'changelog/unreleased'
-MANIFEST = '.github/.release-please-manifest.json'
 NO_CHANGES = '  Info:\n    - No player-facing changes.\n'
 CATEGORY_ORDER = (
     'Major Features', 'Features', 'Minor Features', 'Graphics', 'Sounds', 'Optimizations',
@@ -22,12 +20,8 @@ CATEGORY_ORDER = (
 )
 
 
-def git(*args):
-    return subprocess.check_output(['git', *args], cwd=ROOT)
-
-
-def read_at(commit, path):
-    return git('show', f'{commit}:{path}').decode('utf-8')
+def git(root, *args):
+    return subprocess.check_output(['git', *args], cwd=root)
 
 
 def split_changelog(text):
@@ -55,20 +49,52 @@ def read_version():
     return json.loads(release_source('info.json').read_bytes())['version']
 
 
-def fragment_paths(commit=None):
-    if commit is None:
-        entries = git('ls-files', '--stage', '-z', '--', FRAGMENTS)
-    else:
-        entries = git('ls-tree', '-r', '-z', commit, '--', FRAGMENTS)
+def _read_regular(path, label):
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f'{label} must be a regular file')
+    return path.read_text(encoding='utf-8')
+
+
+def agreed_version(root, layout):
+    """Return the release version once info.json, the manifest and the version file agree."""
+    root = Path(root)
+    info = json.loads(_read_regular(root / layout['info'], layout['info']))
+    version = info['version']
+    manifest = json.loads(_read_regular(root / layout['manifest'], layout['manifest']))
+    recorded = _read_regular(root / layout['version_file'], layout['version_file']).strip()
+    if not (version == manifest.get('.') == recorded):
+        raise ValueError('info.json, Release Please manifest and version file must agree')
+    return version
+
+
+def fragment_paths(root=None, notes=FRAGMENTS):
+    root = Path(ROOT if root is None else root)
+    entries = git(root, 'ls-files', '--stage', '-z', '--', notes)
     for entry in filter(None, entries.split(b'\0')):
         metadata, entry = entry.split(b'\t', 1)
         path = os.fsdecode(entry)
         if not metadata.startswith(b'100644 '):
             raise ValueError(f'Player note must be a non-executable regular file: {path}')
         note = PurePosixPath(path)
-        if note.parent.as_posix() != FRAGMENTS or note.suffix != '.txt':
-            raise ValueError(f'Expected {FRAGMENTS}/<name>.txt: {path}')
+        if note.parent.as_posix() != notes or note.suffix != '.txt':
+            raise ValueError(f'Expected {notes}/<name>.txt: {path}')
         yield path
+
+
+def snapshot_notes(directory):
+    """Regular *.txt note files in a --notes-from snapshot, or nothing when the directory is absent."""
+    directory = Path(directory)
+    if not directory.exists():
+        return []
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError('changelog/unreleased must be a directory')
+    files = []
+    for path in sorted(directory.iterdir(), key=lambda item: item.name):
+        if path.is_symlink() or not path.is_file() or path.suffix != '.txt':
+            raise ValueError(f'Player notes must be .txt files in changelog/unreleased: {path.name}')
+        files.append(path)
+    return files
 
 
 def collect_fragments(paths, read, entries):
@@ -106,26 +132,27 @@ def category_order(category):
     return CATEGORY_ORDER.index(name) if name in CATEGORY_ORDER else len(CATEGORY_ORDER), name
 
 
-def finalize(base, previous, day):
-    metadata = release_source('info.json')
-    info = json.loads(metadata.read_bytes())
-    version = info['version']
-    if not (version == json.loads(release_source(MANIFEST).read_bytes()).get('.') ==
-            release_source('.github/version.txt').read_text().strip()):
-        raise ValueError('info.json, Release Please manifest and version file must agree')
-    day = date.fromisoformat(day).isoformat()
-    changelog = release_source('changelog.txt')
-    old = read_at(previous, 'changelog.txt') if previous else changelog.read_bytes().decode('utf-8')
-    section, _ = split_changelog(old)
-    if section.startswith(f'Version: {version}\n'):
-        dates = [line[6:] for line in section.splitlines() if line.startswith('Date: ')]
-        if dates:
-            day = date.fromisoformat(dates[0]).isoformat()
+def compose(root, source, layout):
+    """Return the pending note body and the unchanged older changelog sections.
+
+    root is the release checkout (the version being published). source, when set,
+    is the trusted main snapshot: changelog, note files, info.json and the manifest.
+    The body has no Version or Date header. history is every older section, copied
+    through unchanged, including sections that were published without a date.
+    """
+    root = Path(root)
+    version = agreed_version(root, layout)
+    source_root = root if source is None else Path(source)
+    if source is not None:
+        if source_root.is_symlink() or not source_root.is_dir():
+            raise ValueError('--notes-from must be a directory')
+        for relative in (layout['changelog'], layout['info'], layout['manifest']):
+            _read_regular(source_root / relative, f'--notes-from {relative}')
 
     entries = {}
-    history = read_at(base, 'changelog.txt')
-    prior_version = json.loads(read_at(base, 'info.json'))['version']
-    published = json.loads(read_at(base, MANIFEST)).get('.')
+    history = _read_regular(source_root / layout['changelog'], layout['changelog'])
+    prior_version = json.loads(_read_regular(source_root / layout['info'], layout['info']))['version']
+    published = json.loads(_read_regular(source_root / layout['manifest'], layout['manifest'])).get('.')
     # Abandonment rolls back the manifest but keeps the failed release notes.
     # With no published tag, a failed first proposal is replaced at the same version.
     abandoned = prior_version == version if published is None else published != prior_version
@@ -141,29 +168,19 @@ def finalize(base, previous, day):
         if tuple(map(int, version.split('.'))) <= tuple(map(int, most_recent.splitlines()[0][9:].split('.'))):
             raise ValueError('The proposed version must be newer than the changelog history')
 
-    collect_fragments(fragment_paths(base), lambda path: read_at(base, path), entries)
+    if source is None:
+        paths = list(fragment_paths(root, layout['notes']))
+        collect_fragments(paths, lambda path: _read_regular(root / path, path), entries)
+    else:
+        files = snapshot_notes(source_root / layout['notes'])
+        collect_fragments(files, lambda path: _read_regular(path, path.name), entries)
     body = ''.join(category + '\n' + '\n'.join(entries[category].values()) + '\n'
                    for category in sorted(entries, key=category_order))
-    text = f'{SEPARATOR}Version: {version}\nDate: {day}\n{body or NO_CHANGES}{history}'
-    notes_for_version(text, version)
-    consumed = [release_source(path) for path in fragment_paths()]
-    changelog.write_bytes(text.encode('utf-8'))
-    if info.get('date') != day:
-        info['date'] = day
-        metadata.write_text(json.dumps(info, ensure_ascii=False, indent='\t') + '\n', encoding='utf-8')
-    for path in consumed:
-        path.unlink()
+    return body, history
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--check', action='store_true')
-    mode.add_argument('--finalize-from', metavar='MAIN_SHA')
-    parser.add_argument('--previous-head', default='')
-    parser.add_argument('--date', default=datetime.now(timezone.utc).date().isoformat())
-    args = parser.parse_args()
-    if args.check:
-        check()
-    else:
-        finalize(args.finalize_from, args.previous_head, args.date)
+    parser.add_argument('--check', action='store_true', required=True)
+    parser.parse_args()
+    check()
