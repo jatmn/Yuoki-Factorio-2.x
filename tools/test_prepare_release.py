@@ -604,17 +604,21 @@ class ReleaseTests(unittest.TestCase):
 
     def test_tab_indented_info_json_changes_only_the_date_line(self):
         info_path = self.root / 'info.json'
-        version = json.loads(info_path.read_text())['version']
-        original = Path(__file__).resolve().parents[1].joinpath('info.json').read_text()
-        text = original.replace('\t"version": "1.3.4",', f'\t"version": "{version}",')
+        text = (
+            '{\n'
+            '\t"name": "Yuoki",\n'
+            '\t"version": "1.3.1",\n'
+            '\t"date": "2026-12-06",\n'
+            '\t"title": "Yuoki Industries",\n'
+            '\t"author": "YuokiTani"\n'
+            '}\n'
+        )
         info_path.write_text(text)
         from release_metadata import LAYOUT, write_info_date
         write_info_date(self.root, '2026-12-07', LAYOUT)
-        updated = info_path.read_text().splitlines()
-        previous = text.splitlines()
         self.assertEqual(
-            [(i, a, b) for i, (a, b) in enumerate(zip(previous, updated, strict=True)) if a != b],
-            [(3, '\t"date": "2026-12-06",', '\t"date": "2026-12-07",')],
+            info_path.read_text(),
+            text.replace('\t"date": "2026-12-06",', '\t"date": "2026-12-07",'),
         )
 
     def test_info_json_gains_date_when_the_key_is_missing(self):
@@ -720,6 +724,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('no date', result.stderr)
         self.assertEqual(list(self.output.iterdir()), [])
+        info.pop('date', None)
+        for blank in ('Date: \n', 'Date:\n', 'Date:   \n'):
+            with self.subTest(blank=blank):
+                changelog_path.write_text(self.changelog.replace('Date: 30. 10. 2026\n', blank))
+                info_path.write_text(json.dumps(info))
+                self.git('add', '--', 'changelog.txt', 'info.json')
+                result = self.prepare()
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertIn('no date', result.stderr)
+                self.assertEqual(list(self.output.iterdir()), [])
 
     def test_undated_older_sections_do_not_block_packaging(self):
         separator = '-' * 99 + '\n'
@@ -754,6 +768,36 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse(any(line.startswith('Date:') for line in sections[version].splitlines()))
         self.assertIn('Date: 2026-12-06', sections['1.3.4'].splitlines())
         require_stable_dates(info, text)
+
+    def test_release_refresh_keeps_unicode_note_filenames(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        self.git('branch', '-M', 'main')
+        note = '  Bugfixes:\n    - Keep the unicode filename.\n'
+        self.write_pending('café.txt', note)
+        self.git('commit', '-qm', 'fix: add a unicode note')
+        base = self.git('rev-parse', 'HEAD').decode().strip()
+        # This environment turns quoting off. GitHub runners quote bytes above 0x80.
+        quoting = {**os.environ, 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'core.quotePath',
+                   'GIT_CONFIG_VALUE_0': 'true'}
+        quoted = subprocess.check_output(
+            ['git', 'ls-tree', '-r', 'HEAD', '--', 'changelog/unreleased'],
+            cwd=self.root, env=quoting).decode()
+        self.assertIn(r'\303\251', quoted)
+        self.version_files('1.3.2')
+        self.git('commit', '-qm', 'chore(main): release 1.3.2')
+        script = textwrap.dedent(self.workflow_step(
+            'Assemble and validate the player changelog').split('        run: |\n', 1)[1])
+        result = subprocess.run(
+            ['bash', '-e', '-o', 'pipefail', '-c', script], cwd=self.root,
+            capture_output=True, text=True,
+            env={**quoting, 'GITHUB_SHA': base, 'RUNNER_TEMP': str(self.workspace)},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = (self.root / 'changelog.txt').read_text()
+        self.assertIn(note, text.split('-' * 99 + '\n', 2)[1])
+        self.assertTrue(text.endswith(self.changelog))
+        self.assertIn('Date: 30. 10. 2026\n', self.changelog)
 
 
 if __name__ == '__main__':

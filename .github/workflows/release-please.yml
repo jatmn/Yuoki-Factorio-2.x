@@ -198,8 +198,9 @@ jobs:
           git show "$GITHUB_SHA:info.json" > "$notes/info.json"
           mkdir -p "$notes/.github"
           git show "$GITHUB_SHA:.github/.release-please-manifest.json" > "$notes/.github/.release-please-manifest.json"
-          git ls-tree -r "$GITHUB_SHA" -- changelog/unreleased > "$RUNNER_TEMP/note-list"
-          while IFS= read -r entry; do
+          # -z keeps the original path. A quoted non-ASCII name is still a valid note.
+          git ls-tree -r -z "$GITHUB_SHA" -- changelog/unreleased > "$RUNNER_TEMP/note-list"
+          while IFS= read -r -d '' entry; do
             [ -n "$entry" ] || continue
             mode="${entry%%$'\t'*}"
             path="${entry#*$'\t'}"

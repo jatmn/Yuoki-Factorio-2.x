@@ -167,16 +167,18 @@ def require_stable_dates(info, changelog_text):
 
     Only that newest section is read. Older sections keep whatever they were
     published with, including no date at all. An undated newest section cannot
-    be published. A real YYYY-MM-DD newest date must be present in info.json.
-    Text that looks like YYYY-MM-DD but is not a calendar day, such as
-    2026-02-30, cannot be published. Another Factorio date such as 30. 10. 2026
-    stays on the changelog and does not require info.json to gain a date; a
-    different info.json date is still a mismatch.
+    be published. A Date line with no text is undated. A real YYYY-MM-DD newest
+    date must be present in info.json. Text that looks like YYYY-MM-DD but is
+    not a calendar day, such as 2026-02-30, cannot be published. Another
+    Factorio date such as 30. 10. 2026 stays on the changelog and does not
+    require info.json to gain a date; a different info.json date is still a
+    mismatch.
     """
     section, _ = split_changelog(changelog_text)
     stamped = next((line[6:] for line in section.splitlines() if line.startswith('Date: ')), None)
-    if stamped is None:
+    if stamped is None or not stamped.strip():
         raise ValueError('Stable release newest changelog section has no date')
+    stamped = stamped.strip()
     recorded = info.get('date') if isinstance(info, dict) else None
     if isinstance(stamped, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', stamped):
         if iso_day(stamped) is None:

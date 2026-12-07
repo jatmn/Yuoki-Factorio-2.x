@@ -199,8 +199,11 @@ build development ZIPs without requiring a merged release manifest.
   categories and four-space bullet entries. Existing historical text is
   preserved. Release preparation checks the current section and version. Stable
   packaging requires `info.json`'s `date` to match a real `YYYY-MM-DD` on the
-  newest section only. Older sections are not required to have a date: 1.3.2
-  and 1.3.3 were published without one and are not backfilled. It does not
+  newest section only. A blank `Date:` line is treated as missing. Another
+  Factorio date, such as `30. 10. 2026`, can stay on that newest section and
+  does not require `info.json` to gain a date. Older sections are not required
+  to have a date: 1.3.2 and 1.3.3 were published without one and are not
+  backfilled. It does not
   claim to lint every historical entry.
 
 ZIP validation checks tracked membership, exact source bytes, required notices,
