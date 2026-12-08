@@ -907,7 +907,7 @@ class ReleaseTests(unittest.TestCase):
             ('Date: \n', 'has no date'),
             ('Date:\n', 'must use "Date: " spacing'),
             ('Date:   \n', 'has no date'),
-            ('Date:\t\n', 'must use "Date: " spacing'),
+            ('Date:\t\n', 'tabs or trailing whitespace'),
             ('', 'has no date'),
         ):
             with self.subTest(replacement=replacement):
@@ -1379,6 +1379,13 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertEqual((self.root / 'changelog.txt').read_text(), text)
         self.assertEqual((self.root / 'info.json').read_text(), before_info)
 
+    def test_local_retry_rejects_tab_only_date_header(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        (self.root / 'changelog.txt').write_text(
+            SEPARATOR + 'Version: 0.1.1\nDate:\t\n  Info:\n    - Pending.\n' + self.history)
+        with self.assertRaisesRegex(ValueError, 'tabs or trailing whitespace'):
+            finalize(self.root)
+
     def test_local_retry_strips_spaces_only_date_header(self):
         self.write_release('0.1.1', info_date='2026-11-04')
         text = (SEPARATOR + 'Version: 0.1.1\nDate:   \n  Info:\n    - Pending.\n' + self.history)
@@ -1560,6 +1567,9 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertIn('Date: 2026-12-07\n', folded)
         self.assertIn('    - Added.\n', folded)
         self.assertIn('    - Existing note.\n', folded)
+        pending, _marker, _older = folded.partition(SEPARATOR + 'Version: 0.1.0\n')
+        self.assertEqual(pending.count('Date:'), 1)
+        self.assertNotIn('Date:   \n', pending)
 
     def test_stable_packaging_rejects_a_second_date_header(self):
         text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\nDate: 2026-12-01\n  Info:\n'
@@ -1608,6 +1618,16 @@ class ReleaseDateStamp(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Could not check origin for release tag'):
                     _refuse_released_restamp(self.root, '9.9.9')
 
+    def test_release_tag_honors_top_level_tag_separator(self):
+        config = {
+            'include-component-in-tag': True,
+            'tag-separator': '/',
+            'packages': {'.': {'component': 'Yuoki'}},
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        from release_metadata import release_tag
+        self.assertEqual(release_tag(self.root, '1.2.3'), 'Yuoki/v1.2.3')
+
     def test_release_tag_honors_top_level_include_component_in_tag(self):
         config = {
             'include-component-in-tag': True,
@@ -1626,7 +1646,10 @@ class ReleaseDateStamp(unittest.TestCase):
         release_step = release_marker + workflow.split(release_marker, 1)[1].split('\n      - name:', 1)[0]
         self.assertIn("if: inputs.retry_tag == ''", release_step)
         self.assertNotIn('superseded', release_step)
-        self.assertIn("if: inputs.retry_tag == '' && steps.main_run.outputs.superseded != 'true'", workflow)
+        finalize_step = workflow.split(
+            '      - name: Finalize player notes on the verified release branch\n', 1)[1]
+        finalize_step = finalize_step.split('\n      - name:', 1)[0]
+        self.assertIn("inputs.retry_tag == '' && steps.main_run.outputs.superseded != 'true'", finalize_step)
         propose_step = release_marker + workflow.split(release_marker, 2)[2].split('\n      - name:', 1)[0]
         self.assertIn("steps.main_run.outputs.superseded != 'true'", propose_step)
 

@@ -40,7 +40,7 @@ from changelog import collect, validate_latest_section, version_parts
 ROOT = Path(__file__).resolve().parents[1]
 SEPARATOR = '-' * 99 + '\n'
 _GitRun = namedtuple('_GitRun', ('args', 'returncode', 'stdout', 'stderr'))
-_TAG_REF_RE = re.compile(r'^refs/tags/[A-Za-z0-9._-]+$')
+_TAG_REF_RE = re.compile(r'^refs/tags/[^\s]+$')
 PENDING = SEPARATOR + 'Version: Unreleased\n'
 # Release Please's simple manifest layout. A copied repo can replace these.
 _GIT_REMOTE_TIMEOUT = 30
@@ -247,6 +247,8 @@ def validate_notes(text, expected):
                     raise ValueError('Duplicate changelog date')
                 has_date = True
                 if _date_line_value(line) is None:
+                    if '\t' in line[5:]:
+                        raise ValueError('Changelog contains tabs or trailing whitespace')
                     continue
                 if '\t' in line or (not legacy and line.rstrip() != line):
                     raise ValueError('Changelog contains tabs or trailing whitespace')
@@ -480,6 +482,8 @@ def require_stable_dates(info, text):
         value = _date_line_value(line)
         if value is None:
             continue
+        if line != line.rstrip() or '\t' in line:
+            raise ValueError('Changelog contains tabs or trailing whitespace')
         if re.fullmatch(r'\d{4}-\d{2}-\d{2}', value) and not _copyable_day(value):
             raise ValueError('Stable release date is not a real calendar day')
         dates.append(value)
@@ -644,6 +648,17 @@ def _replace_pending_date(head, day):
     return head[:newline + 1] + f'Date: {day}\n' + head[newline + 1:]
 
 
+def _commit_changelog_and_info(path, text, write_info):
+    """Replace the changelog, then update info.json. Restore the changelog if info.json fails."""
+    original = _read_kept(path)
+    _replace_text(path, text)
+    try:
+        write_info()
+    except Exception:
+        _replace_text(path, original)
+        raise
+
+
 def stamp_current_section(text, notes, day):
     """Replace only the newest section's date, and fold `notes` into that section.
 
@@ -740,14 +755,16 @@ def release_tag(root, version):
     if include is not True:
         # Release Please includes the component in the tag when one is set and the
         # flag is omitted at both levels. Only an explicit false keeps v<version>.
-        if include is None and isinstance(component, str) and re.fullmatch(r'[A-Za-z0-9_-]+', component):
+        if include is None and isinstance(component, str) and component.strip():
             include = True
         else:
             return tag
-    if not isinstance(component, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', component):
+    if not isinstance(component, str) or not component.strip() or re.search(r'\s', component):
         raise ValueError('release-please include-component-in-tag needs a component name')
-    separator = package.get('tag-separator', '-') if isinstance(package, dict) else '-'
-    return f'{component}{separator}v{version}'
+    tag_separator = config.get('tag-separator', '-')
+    if isinstance(package, dict) and 'tag-separator' in package:
+        tag_separator = package['tag-separator']
+    return f'{component.strip()}{tag_separator}v{version}'
 
 
 def _git(root, *args, timeout=None):
@@ -891,8 +908,10 @@ def finalize(root, day=None, source=None, now=None, layout=None):
             head, older = _section_slice(text)
             cleaned = _strip_blank_pending_date(head)
             if cleaned != head:
-                _replace_text(path, cleaned + older)
-            clear_info_date(root, layout)
+                _commit_changelog_and_info(
+                    path, cleaned + older, lambda: clear_info_date(root, layout))
+            else:
+                clear_info_date(root, layout)
         clear_fragments(root, layout)
         return
     # PFW already committed the pending section (0.5.1). A refresh stamps that
