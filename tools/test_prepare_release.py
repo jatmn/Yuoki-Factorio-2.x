@@ -1379,6 +1379,15 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertEqual((self.root / 'changelog.txt').read_text(), text)
         self.assertEqual((self.root / 'info.json').read_text(), before_info)
 
+    def test_local_retry_strips_spaces_only_date_header(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate:   \n  Info:\n    - Pending.\n' + self.history)
+        expected = (SEPARATOR + 'Version: 0.1.1\n  Info:\n    - Pending.\n' + self.history)
+        (self.root / 'changelog.txt').write_text(text)
+        finalize(self.root)
+        self.assertEqual((self.root / 'changelog.txt').read_text(), expected)
+        self.assertNotIn('date', json.loads((self.root / 'info.json').read_text()))
+
     def test_local_retry_strips_blank_date_preserves_crlf_history(self):
         self.write_release('0.1.1', info_date='2026-11-04')
         crlf_older = (SEPARATOR + 'Version: 0.1.0\r\nDate: 2020-01-15\r\n  Info:\r\n'
@@ -1471,6 +1480,27 @@ class ReleaseDateStamp(unittest.TestCase):
         self._commit_release()
         self._git('tag', 'v0.1.1')
         with self.assertRaisesRegex(ValueError, 'Release tag v0.1.1 already exists'):
+            finalize(nested, '2031-04-05')
+
+    def test_nested_root_defaults_component_in_tag_when_flag_omitted(self):
+        config = {
+            'packages': {
+                'mod': {'component': 'nested_mod'},
+            },
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        self.write_release('0.1.1', info_date='2026-11-04')
+        nested = self.root / 'mod'
+        nested.mkdir()
+        for name in ('info.json', 'changelog.txt'):
+            shutil.copy2(self.root / name, nested / name)
+        nested_github = nested / '.github'
+        nested_github.mkdir()
+        for name in ('version.txt', '.release-please-manifest.json'):
+            shutil.copy2(self.root / '.github' / name, nested_github / name)
+        self._commit_release()
+        self._git('tag', 'nested_mod-v0.1.1')
+        with self.assertRaisesRegex(ValueError, 'Release tag nested_mod-v0.1.1 already exists'):
             finalize(nested, '2031-04-05')
 
     def test_nested_root_uses_release_please_package_path_for_tags(self):

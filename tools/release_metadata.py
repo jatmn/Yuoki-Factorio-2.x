@@ -236,17 +236,19 @@ def validate_notes(text, expected):
             saw_entry = True
 
         for line in lines:
-            if '\t' in line or (not legacy and line.rstrip() != line):
-                raise ValueError('Changelog contains tabs or trailing whitespace')
             if not line:
                 continue
             if _date_line_header(line):
                 # Factorio accepts Date:2026-12-07 as well as Date: 2026-12-07.
                 # A refresh replaces either form instead of adding a second header.
+                # Blank headers (Date:, Date:   ) are cleaned on local retry, not whitespace errors.
                 _remember_entry()
                 if has_date:
                     raise ValueError('Duplicate changelog date')
                 has_date = True
+                continue
+            if '\t' in line or (not legacy and line.rstrip() != line):
+                raise ValueError('Changelog contains tabs or trailing whitespace')
             elif re.fullmatch(r'  \S.*:', line):
                 _remember_entry()
                 category, has_entry = line[2:-1], False
@@ -728,9 +730,16 @@ def release_tag(root, version):
         include = package.get('include-component-in-tag')
     if include is None:
         include = config.get('include-component-in-tag')
-    if include is not True:
-        return tag
     component = package.get('component') if isinstance(package, dict) else None
+    if include is False:
+        return tag
+    if include is not True:
+        # Release Please includes the component in the tag when one is set and the
+        # flag is omitted at both levels. Only an explicit false keeps v<version>.
+        if include is None and isinstance(component, str) and re.fullmatch(r'[A-Za-z0-9_-]+', component):
+            include = True
+        else:
+            return tag
     if not isinstance(component, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', component):
         raise ValueError('release-please include-component-in-tag needs a component name')
     separator = package.get('tag-separator', '-') if isinstance(package, dict) else '-'
@@ -875,11 +884,11 @@ def finalize(root, day=None, source=None, now=None, layout=None):
         if _copyable_day(stamped):
             write_info_date(root, stamped, layout)
         else:
-            clear_info_date(root, layout)
             head, older = _section_slice(text)
             cleaned = _strip_blank_pending_date(head)
             if cleaned != head:
-                path.write_bytes((cleaned + older).encode('utf-8'))
+                _replace_text(path, cleaned + older)
+            clear_info_date(root, layout)
         clear_fragments(root, layout)
         return
     # PFW already committed the pending section (0.5.1). A refresh stamps that
