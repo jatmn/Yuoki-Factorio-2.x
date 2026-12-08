@@ -49,25 +49,81 @@ jobs:
             github.event.pull_request.head.repo.full_name == github.repository)
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if ! git diff --quiet "$BASE" HEAD -- changelog.txt; then
-            echo '::error::Use changelog/unreleased/<name>.txt for player notes. The release PR updates changelog.txt.'
-            exit 1
-          fi
-          if git diff --quiet "$BASE" HEAD -- docs/CHANGELOG.md; then exit 0; fi
+          # Ordinary pull requests must not edit assembled changelogs. Abandoned-release
+          # recovery may restore either file, but only to the newest published tag
+          # that is an ancestor of the base, and only together with that manifest change.
+          # An older ancestor still matches its own bytes and would drop later sections.
+          # A tag whose GitHub release is still a draft is the abandoned release, not
+          # a published one, so the corrective PR can restore the previous tag.
+          player_changed=0
+          markdown_changed=0
+          if ! git diff --quiet "$BASE" HEAD -- changelog.txt; then player_changed=1; fi
+          if ! git diff --quiet "$BASE" HEAD -- docs/CHANGELOG.md; then markdown_changed=1; fi
+          if [ "$player_changed" = 0 ] && [ "$markdown_changed" = 0 ]; then exit 0; fi
 
-          # Failed-release recovery can restore the generated changelog alongside the manifest.
+          versions=$(
+            git tag --list 'v[0-9]*.[0-9]*.[0-9]*' |
+            while IFS= read -r tag; do
+              ver=${tag#v}
+              [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+              git merge-base --is-ancestor "$tag" "$BASE" || continue
+              printf '%s\n' "$ver"
+            done | sort -V
+          )
+          latest=$(printf '%s\n' "$versions" | tail -n 1)
+          # On Actions, keep the newest ancestor that GitHub lists as a published
+          # release. A read token cannot see drafts, so a draft tag on the failed
+          # merge is absent here and the previous published tag remains the target.
+          # A failed list keeps latest, so a published release cannot be dropped
+          # because the lookup was unreachable. The 200 newest releases cover the
+          # ancestor; an older tag missing from that window fails the restore.
+          if [ "${GITHUB_ACTIONS:-}" = true ] && command -v gh >/dev/null; then
+            if published=$(GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}" gh release list --limit 200 --json tagName --jq '.[].tagName' 2>/dev/null); then
+              while [ -n "$latest" ]; do
+                if printf '%s\n' "$published" | grep -qxF "v$latest"; then
+                  break
+                fi
+                next=
+                while IFS= read -r ver; do
+                  if [ "$ver" = "$latest" ]; then
+                    break
+                  fi
+                  next=$ver
+                done <<< "$versions"
+                latest=$next
+              done
+            fi
+          fi
           manifest=.github/.release-please-manifest.json
           if ! git diff --quiet "$BASE" HEAD -- "$manifest"; then
             version=$(git show "HEAD:$manifest" | jq -r '.["."] // ""')
-            if [ -z "$version" ] && ! git cat-file -e HEAD:docs/CHANGELOG.md 2>/dev/null; then exit 0; fi
-            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
-               git merge-base --is-ancestor "refs/tags/v$version" "$BASE" &&
-               git diff --quiet "refs/tags/v$version" HEAD -- docs/CHANGELOG.md; then
+            if [ -z "$version" ] && ! git cat-file -e HEAD:docs/CHANGELOG.md 2>/dev/null &&
+               [ "$player_changed" = 0 ]; then
               exit 0
             fi
+            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+               [ "$version" = "$latest" ] &&
+               git merge-base --is-ancestor "refs/tags/v$version" "$BASE"; then
+              player_ok=1
+              markdown_ok=1
+              if [ "$player_changed" = 1 ] &&
+                 ! git diff --quiet "refs/tags/v$version" HEAD -- changelog.txt; then
+                player_ok=0
+              fi
+              if [ "$markdown_changed" = 1 ] &&
+                 ! git diff --quiet "refs/tags/v$version" HEAD -- docs/CHANGELOG.md; then
+                markdown_ok=0
+              fi
+              if [ "$player_ok" = 1 ] && [ "$markdown_ok" = 1 ]; then exit 0; fi
+            fi
           fi
-          echo '::error::The release PR generates docs/CHANGELOG.md. For an abandoned release, restore the changelog with the manifest.'
+          if [ "$player_changed" = 1 ]; then
+            echo '::error::Use changelog/unreleased/<name>.txt for player notes. The release PR updates changelog.txt. An abandoned release may restore changelog.txt only to the newest published tag that is an ancestor of the base, named by the manifest.'
+            exit 1
+          fi
+          echo '::error::The release PR generates docs/CHANGELOG.md. For an abandoned release, restore the changelog to the newest published tag that is an ancestor of the base, and name that tag in the manifest.'
           exit 1
 
   lua:

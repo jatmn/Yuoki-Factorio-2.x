@@ -187,6 +187,7 @@ class RoutingTests(unittest.TestCase):
             (['.github/.release-please-manifest.json'], {'python'}),
             (['.github/version.txt'], {'python'}),
             (['tools/package.py', 'tools/validate_package.py'], {'python', 'package'}),
+            (['tools/changelog.py'], {'python', 'package'}),
             (['tools/release_changelog.py'], {'python', 'package'}),
             (['tools/release_metadata.py', 'tools/release-metadata.json'], {'python', 'package'}),
             (['changelog/unreleased/washer.txt'], {'package'}),

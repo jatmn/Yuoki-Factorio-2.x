@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 15
     env:
       GH_REPO: ${{ github.repository }}
+      RELEASE_BRANCH: release-please--branches--main
     steps:
       - name: Require unfinished publication to be resumed first
         if: inputs.retry_tag == ''
@@ -138,98 +139,97 @@ jobs:
           manifest-file: .github/.release-please-manifest.json
           skip-github-release: true
 
-      - name: Check out the verified release PR head
+      - name: Finalize player notes on the verified release branch
         if: inputs.retry_tag == ''
-        id: release_branch
+        id: finalize
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          BRANCH: release-please--branches--main
-          EXPECT_PR: ${{ steps.proposal.outputs.prs_created }}
+          GH_TOKEN: ${{ github.token }}
+          PROPOSAL_NUMBER: ${{ steps.proposal.outputs.prs_created == 'true' && fromJSON(steps.proposal.outputs.pr).number || '' }}
         run: |
-          pr_head() {
-            gh pr list --base main --head "$BRANCH" --state open \
-              --json headRefOid,isCrossRepository --jq 'map(select(.isCrossRepository == false)) | .[0].headRefOid // empty'
+          main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          if [ "$main" != "$GITHUB_SHA" ]; then
+            echo "::notice::Main advanced. The newer main run will prepare its notes."
+            exit 0
+          fi
+          # A newly created proposal may not be visible to the PR list yet.
+          number="$PROPOSAL_NUMBER"
+          if [ -z "$number" ]; then
+            number="$(gh pr list --base main --head "$RELEASE_BRANCH" --state open --label 'autorelease: pending' \
+              --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)] | .[0].number // empty')"
+            if [ -z "$number" ]; then exit 0; fi
+          fi
+          [[ "$number" =~ ^[1-9][0-9]*$ ]]
+          release_head() {
+            gh api "repos/$GH_REPO/pulls/$number" |
+              jq -r --arg repo "$GH_REPO" --arg branch "$RELEASE_BRANCH" '
+                select(.state == "open" and .base.repo.full_name == $repo and .base.ref == "main"
+                  and .head.repo.full_name == $repo and .head.ref == $branch
+                  and any(.labels[]; .name == "autorelease: pending")) | .head.sha'
           }
           for attempt in {1..12}; do
-            head=$(pr_head)
-            if [ -n "$head" ]; then
-              git fetch origin "refs/heads/$BRANCH"
-              if [ "$(git rev-parse FETCH_HEAD)" = "$head" ]; then break; fi
-            elif [ "$EXPECT_PR" != true ]; then
-              exit 0
+            if head="$(release_head)" && [[ "$head" =~ ^[0-9a-f]{40}$ ]] &&
+              git fetch --no-tags origin "refs/heads/$RELEASE_BRANCH" &&
+              [ "$(git rev-parse FETCH_HEAD)" = "$head" ]; then
+              break
             fi
-            if [ "$attempt" -lt 12 ]; then
-              echo "Waiting for GitHub to report the new release PR head (attempt $attempt)"
-              sleep 5
+            if [ "$attempt" -eq 12 ]; then
+              echo "::error::Could not verify release PR #$number and match its head to $RELEASE_BRANCH."
+              exit 1
             fi
+            sleep 5
           done
-          if [ -z "$head" ]; then
-            echo '::error::Release Please reported a release PR, but GitHub did not return its head.'
-            exit 1
+          # always-update refreshes this branch on every main push while a
+          # proposal is open, including a same-day docs: or chore: merge whose
+          # generated notes do not change. Finalize then stamps the date and
+          # folds fragments. If this head is still behind main, do not fail.
+          # The next refresh that moves the release branch onto this commit
+          # stamps the pending date and folds fragments.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$head"; then
+            echo "::notice::Release PR #$number is not based on this main commit. Fragments and the pending date are applied on the next Release Please refresh of that branch."
+            exit 0
           fi
-          test "$(git rev-parse FETCH_HEAD)" = "$head"
-          git merge-base --is-ancestor "$GITHUB_SHA" "$head"
-
-          # Only release data may differ from the trusted main checkout.
+          # Execute only the same tooling as main. A prior finalization may have
+          # removed fragments, but the release branch may never change their contents.
+          # This repo's Release Please also updates docs/CHANGELOG.md.
           git diff --name-status --no-renames -z "$GITHUB_SHA" "$head" > "$RUNNER_TEMP/release-diff"
           while IFS= read -r -d '' status && IFS= read -r -d '' path; do
-            case "$path" in
-              info.json|.github/version.txt|.github/.release-please-manifest.json|changelog.txt|docs/CHANGELOG.md) ;;
-              *)
-                if [ "$status" != D ] || [[ ! "$path" =~ ^changelog/unreleased/[^/]+\.txt$ ]]; then
-                  echo "::error::Unexpected release branch change: $path"
-                  exit 1
-                fi
-                ;;
+            case "$status:$path" in
+              M:info.json | M:changelog.txt | M:.github/version.txt | M:.github/.release-please-manifest.json | M:docs/CHANGELOG.md) ;;
+              D:changelog/unreleased/*.txt) ;;
+              *) echo "::error::Unexpected release branch change: $status $path"; exit 1 ;;
             esac
           done < "$RUNNER_TEMP/release-diff"
-          git switch --detach "$head"
-          printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
-
-      - name: Assemble and validate the player changelog
-        if: steps.release_branch.outputs.head != ''
-        run: |
-          # Last refresh wins. The tool writes today in the configured timezone
+          tree="$RUNNER_TEMP/release-pr"
+          git worktree add --detach "$tree" "$head"
+          source="$PWD"
+          cd "$tree"
+          # Last refresh wins. finalize writes today in the configured timezone
           # (America/Los_Angeles unless tools/release-metadata.json overrides it)
-          # into the newest changelog section and info.json. This job does not
-          # pass a day. Older sections stay as recorded.
-          notes="$(mktemp -d "$RUNNER_TEMP/player-notes.XXXXXX")"
-          git show "$GITHUB_SHA:changelog.txt" > "$notes/changelog.txt"
-          git show "$GITHUB_SHA:info.json" > "$notes/info.json"
-          mkdir -p "$notes/.github"
-          git show "$GITHUB_SHA:.github/.release-please-manifest.json" > "$notes/.github/.release-please-manifest.json"
-          # -z keeps the original path. A quoted non-ASCII name is still a valid note.
-          git ls-tree -r -z "$GITHUB_SHA" -- changelog/unreleased > "$RUNNER_TEMP/note-list"
-          while IFS= read -r -d '' entry; do
-            [ -n "$entry" ] || continue
-            mode="${entry%%$'\t'*}"
-            path="${entry#*$'\t'}"
-            case "$path" in
-              changelog/unreleased/*.txt) ;;
-              *) echo "::error::Unexpected player-note path: $path"; exit 1 ;;
-            esac
-            case "$mode" in
-              '100644 blob '*) ;;
-              *) echo "::error::Player notes must be a regular file: $path"; exit 1 ;;
-            esac
-            mkdir -p "$notes/$(dirname "$path")"
-            git show "$GITHUB_SHA:$path" > "$notes/$path"
-          done < "$RUNNER_TEMP/note-list"
-          python3 tools/release_metadata.py --notes-from "$notes"
-          git add --update
+          # into the newest changelog section and info.json. --date can override
+          # that day; this job does not pass one. When that version is already the
+          # newest committed section, the date is replaced in place and fragments
+          # are folded into it. Older sections stay as recorded.
+          python3 tools/release_metadata.py --notes-from "$source"
+          git add -u
           python3 tools/prepare_release.py --tag "v$(cat .github/version.txt)"
           if git diff --cached --quiet; then exit 0; fi
-          git -c user.name='github-actions[bot]' \
-            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m 'chore: finalize player release notes'
+          echo "head=$head" >> "$GITHUB_OUTPUT"
 
-      - name: Push finalized release notes
-        if: steps.release_branch.outputs.head != ''
+      - name: Push finalized player notes
+        if: inputs.retry_tag == '' && steps.finalize.outputs.head != ''
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          RELEASE_HEAD: ${{ steps.release_branch.outputs.head }}
-          BRANCH: release-please--branches--main
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          EXPECTED_HEAD: ${{ steps.finalize.outputs.head }}
         run: |
-          if [ "$(git rev-parse HEAD)" = "$RELEASE_HEAD" ]; then exit 0; fi
+          cd "$RUNNER_TEMP/release-pr"
+          main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          if [ "$main" != "$GITHUB_SHA" ]; then
+            echo "::notice::Main advanced. The newer main run will prepare its notes."
+            exit 0
+          fi
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_HEAD"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push \
-            --force-with-lease="refs/heads/$BRANCH:$RELEASE_HEAD" origin "HEAD:refs/heads/$BRANCH"
+            --force-with-lease="refs/heads/$RELEASE_BRANCH:$EXPECTED_HEAD" origin "HEAD:refs/heads/$RELEASE_BRANCH"
