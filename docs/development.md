@@ -124,7 +124,9 @@ The separate [Pullfrog workflow](pullfrog.md) retains its owner-command policy.
 
 `tests/factorio/control.lua` runs the production migration helpers against real
 engine stacks, inventories, filters, logistics, circuits and connected fluids.
-It also checks quality energy multipliers, the pump module slot, that a
+It also checks quality energy multipliers, that the YI Quality Module, quality
+module effects and YI Beacon quality bonuses follow Quality rather than Space
+Age, the pump module slot, that a
 recipe-less Cimota Restructor keeps its build direction, and all ten
 generators below and above their minimum input temperatures. Two small biters
 attack Vitduo walls to verify a single electric hit and at least ten beam ticks,

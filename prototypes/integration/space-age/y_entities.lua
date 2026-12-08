@@ -9,7 +9,9 @@ if mods["space-age"] then
     fade_out_ticks = 20,
     max_sounds_per_prototype = 3,
   }
+end
 
+if mods["quality"] then
   data.raw["assembling-machine"]["y-atomic-quantum-composer"].allowed_effects =
     { "consumption", "speed", "productivity", "pollution", "quality" }
   data.raw["assembling-machine"]["y-alien-infuser"].allowed_effects =

@@ -1,0 +1,2 @@
+  Bugfixes:
+    - Quality support now follows the Quality mod instead of Space Age: the YI Beacon gains module slots and supply area from quality, the Cimota Restructor, Alien Infuser and Atomic Quantum Composer accept quality modules, and the YI Quality Module is available whenever Quality is enabled.

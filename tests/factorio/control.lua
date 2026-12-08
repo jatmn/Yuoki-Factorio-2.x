@@ -280,6 +280,25 @@ script.on_init(function()
       end
     end
   end)
+  check("quality integration", function(surface)
+    -- Quality additions follow the Quality mod, independently of Space Age.
+    local has_quality = script.active_mods["quality"] ~= nil
+    assert((prototypes.item["y-quality-module-1"] ~= nil) == has_quality, "YI quality module")
+    for _, name in ipairs({ "y-alien-infuser", "y-atomic-constructor", "y-atomic-quantum-composer" }) do
+      assert((prototypes.entity[name].allowed_effects.quality == true) == has_quality, name .. " quality effect")
+    end
+    if has_quality then
+      local beacon = prototypes.entity.yi_beacon
+      assert(
+        beacon.get_supply_area_distance("legendary") > beacon.get_supply_area_distance("normal"),
+        "yi_beacon quality supply area"
+      )
+      local normal = surface.create_entity({ name = "yi_beacon", position = { 0, 0 }, force = "player" })
+      local legendary =
+        surface.create_entity({ name = "yi_beacon", position = { 10, 0 }, force = "player", quality = "legendary" })
+      assert(#legendary.get_module_inventory() > #normal.get_module_inventory(), "yi_beacon quality module slots")
+    end
+  end)
   check("cimota rotation", function(surface)
     -- A Cimota without a recipe keeps the direction it was built with.
     local east = defines.direction.east
