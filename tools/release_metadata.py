@@ -246,6 +246,10 @@ def validate_notes(text, expected):
                 if has_date:
                     raise ValueError('Duplicate changelog date')
                 has_date = True
+                if _date_line_value(line) is None:
+                    continue
+                if '\t' in line or (not legacy and line.rstrip() != line):
+                    raise ValueError('Changelog contains tabs or trailing whitespace')
                 continue
             if '\t' in line or (not legacy and line.rstrip() != line):
                 raise ValueError('Changelog contains tabs or trailing whitespace')
