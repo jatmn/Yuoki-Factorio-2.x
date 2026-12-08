@@ -280,6 +280,36 @@ script.on_init(function()
       end
     end
   end)
+  check("quality integration", function(surface)
+    -- Quality additions follow the Quality mod, independently of Space Age.
+    local has_quality = script.active_mods["quality"] ~= nil
+    local module = prototypes.item["y-quality-module-1"]
+    assert((module ~= nil) == has_quality, "YI quality module")
+    local machines = { "y-alien-infuser", "y-atomic-constructor", "y-atomic-quantum-composer" }
+    for _, name in ipairs(machines) do
+      assert((prototypes.entity[name].allowed_effects.quality == true) == has_quality, name .. " quality effect")
+    end
+    if has_quality then
+      -- The module must be a craftable quality module that the machines accept.
+      assert(module.type == "module" and module.category == "quality", "YI quality module type")
+      assert((module.module_effects.quality or 0) > 0, "YI quality module effect")
+      assert(game.forces.player.recipes["y-quality-module-1"].enabled, "YI quality module recipe")
+      for i, name in ipairs(machines) do
+        local machine = create(surface, name, (i - 2) * 12, 12)
+        local modules = machine.get_module_inventory()
+        assert(modules and modules.insert({ name = module.name }) == 1, name .. " accepts YI quality module")
+      end
+      local beacon = prototypes.entity.yi_beacon
+      assert(
+        beacon.get_supply_area_distance("legendary") > beacon.get_supply_area_distance("normal"),
+        "yi_beacon quality supply area"
+      )
+      local normal = surface.create_entity({ name = "yi_beacon", position = { 0, 0 }, force = "player" })
+      local legendary =
+        surface.create_entity({ name = "yi_beacon", position = { 10, 0 }, force = "player", quality = "legendary" })
+      assert(#legendary.get_module_inventory() > #normal.get_module_inventory(), "yi_beacon quality module slots")
+    end
+  end)
   check("cimota rotation", function(surface)
     -- A Cimota without a recipe keeps the direction it was built with.
     local east = defines.direction.east

@@ -10,7 +10,7 @@ Yuoki **1.3.0** requires **Factorio 2.1.20 or later**. Use Yuoki **1.2.x** with 
 Space Age and Quality are optional. If enabled, each must be version 2.1.20
 or later. Factorio 2.1 provides recycling through the separate built-in
 Recycler mod; Space Age works with Quality disabled. Yuoki's quality module
-requires both Space Age and Quality.
+is available whenever Quality is enabled, with or without Space Age.
 
 Do not enable `Yuoki_F2`, `yi_engines_F2`, or `YuokiTweaks` alongside this mod;
 these are declared incompatible in [info.json](info.json).

@@ -1,4 +1,4 @@
-if mods["space-age"] and mods["quality"] then
+if mods["quality"] then
   data:extend({
 
     {

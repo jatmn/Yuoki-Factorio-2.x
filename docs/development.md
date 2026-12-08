@@ -124,7 +124,9 @@ The separate [Pullfrog workflow](pullfrog.md) retains its owner-command policy.
 
 `tests/factorio/control.lua` runs the production migration helpers against real
 engine stacks, inventories, filters, logistics, circuits and connected fluids.
-It also checks quality energy multipliers, the pump module slot, that a
+It also checks quality energy multipliers, that the YI Quality Module, quality
+module effects and YI Beacon quality bonuses follow Quality rather than Space
+Age, the pump module slot, that a
 recipe-less Cimota Restructor keeps its build direction, and all ten
 generators below and above their minimum input temperatures. Two small biters
 attack Vitduo walls to verify a single electric hit and at least ten beam ticks,
@@ -157,7 +159,8 @@ EOF
 ```
 
 Enable the appropriate official mods in `mod-list.json` for each additional
-configuration; include Recycler with Quality, and Elevated Rails with Space Age.
+configuration. Quality requires Recycler. Space Age requires Recycler and
+Elevated Rails, with or without Quality.
 The scenario is developer-only and is excluded from the release ZIP. It does
 not replace saved-game upgrade testing or validation of third-party mod packs.
 
