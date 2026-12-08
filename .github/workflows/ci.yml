@@ -49,6 +49,7 @@ jobs:
             github.event.pull_request.head.repo.full_name == github.repository)
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Ordinary pull requests must not edit assembled changelogs. Abandoned-release
           # recovery may restore either file, but only to the newest published tag
