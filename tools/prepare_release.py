@@ -7,7 +7,7 @@ import re
 
 from package import ROOT, pack, release_source
 from release_changelog import notes_for_version
-from release_metadata import fragment_files, notes_dir, require_stable_dates
+from release_metadata import fragment_files, notes_dir, require_stable_dates, validate_notes
 from validate_package import validate
 
 
@@ -27,6 +27,7 @@ def prepare(tag, output):
 
     changelog = release_source('changelog.txt').read_text()
     notes_for_version(changelog, version)
+    validate_notes(changelog, version)
     # Only the newest section must carry a date. Older released sections, including
     # 1.3.2 and 1.3.3, are left as published.
     require_stable_dates(info, changelog)

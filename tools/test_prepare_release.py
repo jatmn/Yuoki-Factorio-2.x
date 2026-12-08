@@ -169,10 +169,9 @@ class ReleaseTests(unittest.TestCase):
                                  tuple(map(int, version.split('.'))))
 
     def test_unpublished_draft_stops_normal_workflow_before_release_please(self):
-        workflow = (Path(__file__).resolve().parents[1] /
-                    '.github/workflows/release-please.yml').read_text()
-        # Execute the actual preflight shell with simulated GitHub API output.
-        script = textwrap.dedent(workflow.split('run: |\n', 1)[1].split('\n\n', 1)[0])
+        # Execute the draft-release guard, not the superseded-main preflight that now runs first.
+        script = textwrap.dedent(self.workflow_step(
+            'Require unfinished publication to be resumed first').split('run: |\n', 1)[1])
         expected_args = [
             'api', 'repos/fixture/fixture/releases', '--paginate', '--jq',
             r'.[] | select(.draft and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | .tag_name',
@@ -906,9 +905,9 @@ class ReleaseTests(unittest.TestCase):
         for replacement, message in (
             ('Date: 2026-02-30\n', 'not a real calendar day'),
             ('Date: \n', 'has no date'),
-            ('Date:\n', 'has no date'),
+            ('Date:\n', 'must use "Date: " spacing'),
             ('Date:   \n', 'has no date'),
-            ('Date:\t\n', 'has no date'),
+            ('Date:\t\n', 'tabs or trailing whitespace'),
             ('', 'has no date'),
         ):
             with self.subTest(replacement=replacement):
@@ -1281,14 +1280,13 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertEqual((self.root / 'changelog.txt').read_text(), duplicate)
         self.assertEqual((self.root / 'info.json').read_text(), before_info)
 
-    def test_retry_copies_a_date_header_without_a_space(self):
-        current = (SEPARATOR + 'Version: 0.1.1\nDate:2026-12-07\n  Changes:\n'
-                   '    - Existing note.\n' + self.history)
+    def test_local_retry_rejects_unspaced_date_header(self):
+        current = (SEPARATOR + 'Version: 0.1.1\nDate:2026-11-04\n  Info:\n'
+                   '    - Kept.\n' + self.history)
         self.write_release('0.1.1')
         (self.root / 'changelog.txt').write_text(current)
-        finalize(self.root)
-        self.assertEqual((self.root / 'changelog.txt').read_text(), current)
-        self.assertEqual(json.loads((self.root / 'info.json').read_text())['date'], '2026-12-07')
+        with self.assertRaisesRegex(ValueError, 'Stable release date header must use'):
+            finalize(self.root)
 
     def test_retry_rejects_a_malformed_section_before_changing_metadata(self):
         current = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-12-07\n  Changes:\n'
@@ -1335,59 +1333,342 @@ class ReleaseDateStamp(unittest.TestCase):
         self._git('add', '-A')
         self._git('commit', '-qm', 'fixture')
 
-    def test_date_restamp_refuses_a_released_tag_and_workflow_refresh_does_not(self):
-        from datetime import datetime, timezone
-        instant = datetime(2026, 12, 8, 7, 30, tzinfo=timezone.utc)
-        current = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-10-09\n  Changes:\n'
-                   '    - Existing note.\n' + self.history)
-        self.history = current
-        self.write_release('0.1.1', info_date='2026-10-09')
-        self.source = self.note_source('  Changes:\n    - Added from a fragment.\n')
-        (self.root / 'changelog.txt').write_text(current)
+    def test_date_restamp_refuses_a_released_tag(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n'
+                '    - Pending.\n' + self.history)
+        (self.root / 'changelog.txt').write_text(text)
         self._commit_release()
+        before_info = (self.root / 'info.json').read_text()
         finalize(self.root, '2026-12-01')
         self.assertIn('Date: 2026-12-01\n', (self.root / 'changelog.txt').read_text())
-        self._git('add', '-A')
-        self._git('commit', '-qm', 'restamp')
+        (self.root / 'changelog.txt').write_text(text)
+        (self.root / 'info.json').write_text(before_info)
         self._git('tag', 'v0.1.1')
-        before = (self.root / 'changelog.txt').read_text()
-        before_info = (self.root / 'info.json').read_text()
-        with self.assertRaisesRegex(ValueError, r'v0\.1\.1 already exists'):
-            finalize(self.root, '2031-02-03')
-        self.assertEqual((self.root / 'changelog.txt').read_text(), before)
+        with self.assertRaisesRegex(ValueError, 'Release tag v0.1.1 already exists'):
+            finalize(self.root, '2031-04-05')
+        self.assertEqual((self.root / 'changelog.txt').read_text(), text)
         self.assertEqual((self.root / 'info.json').read_text(), before_info)
-        with self.assertRaisesRegex(ValueError, r'v0\.1\.1 already exists'):
-            finalize(self.root, '2031-02-03', self.source)
-        self.assertEqual((self.root / 'changelog.txt').read_text(), before)
-        finalize(self.root, source=self.source, now=instant)
-        refreshed = (self.root / 'changelog.txt').read_text()
-        self.assertIn('Date: 2026-12-07\n', refreshed)
-        self.assertIn('    - Added from a fragment.\n', refreshed)
-        self.assertEqual(json.loads((self.root / 'info.json').read_text())['date'], '2026-12-07')
-
+        finalize(self.root)
+        self.assertEqual((self.root / 'changelog.txt').read_text(), text)
+        self._git('tag', 'v0.1.10')
         self._git('tag', '-d', 'v0.1.1')
-        bare = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, bare, True)
-        subprocess.run(['git', 'init', '--bare', '-q', str(bare)], check=True)
-        self._git('remote', 'add', 'origin', str(bare))
-        self._git('push', '-q', 'origin', 'HEAD:refs/tags/v0.1.1')
-        before = (self.root / 'changelog.txt').read_text()
+        finalize(self.root, '2026-12-08')
+        self.assertIn('Date: 2026-12-08\n', (self.root / 'changelog.txt').read_text())
+
+    def test_date_restamp_refuses_a_tag_on_origin(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n'
+                '    - Pending.\n' + self.history)
+        (self.root / 'changelog.txt').write_text(text)
+        self._commit_release()
+        remote = self.root / 'origin.git'
+        subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True, cwd=self.root.parent)
+        self._git('remote', 'add', 'origin', str(remote))
+        self._git('tag', 'v0.1.1')
+        subprocess.run(['git', 'push', '-q', 'origin', 'v0.1.1'], cwd=self.root, check=True)
+        self._git('tag', '-d', 'v0.1.1')
         before_info = (self.root / 'info.json').read_text()
-        with self.assertRaisesRegex(ValueError, r'v0\.1\.1 already exists on origin'):
-            finalize(self.root, '2031-02-04')
-        self.assertEqual((self.root / 'changelog.txt').read_text(), before)
+        with self.assertRaisesRegex(ValueError, 'exists on origin'):
+            finalize(self.root, '2026-12-01')
+        self.assertEqual((self.root / 'changelog.txt').read_text(), text)
         self.assertEqual((self.root / 'info.json').read_text(), before_info)
-        self._git('remote', 'set-url', 'origin', 'https://127.0.0.1:1/no.git')
-        with self.assertRaisesRegex(ValueError, 'Could not check origin for v0.1.1'):
-            finalize(self.root, '2031-02-04')
-        self.assertEqual((self.root / 'changelog.txt').read_text(), before)
-        self._git('remote', 'set-url', 'origin', str(self.root.parent / 'not-a-repo'))
-        with self.assertRaisesRegex(ValueError, 'Could not check origin for v0.1.1'):
-            finalize(self.root, '2031-02-04')
-        self.assertEqual((self.root / 'changelog.txt').read_text(), before)
-        self._git('remote', 'remove', 'origin')
-        finalize(self.root, '2031-02-05')
-        self.assertIn('Date: 2031-02-05\n', (self.root / 'changelog.txt').read_text())
+        self._git('remote', 'set-url', 'origin', str(self.root / 'missing.git'))
+        with self.assertRaisesRegex(ValueError, 'Could not check origin for release tag v0.1.1'):
+            finalize(self.root, '2026-12-01')
+        self.assertEqual((self.root / 'changelog.txt').read_text(), text)
+        self.assertEqual((self.root / 'info.json').read_text(), before_info)
+
+    def test_local_retry_rejects_tab_only_date_header(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        (self.root / 'changelog.txt').write_text(
+            SEPARATOR + 'Version: 0.1.1\nDate:\t\n  Info:\n    - Pending.\n' + self.history)
+        with self.assertRaisesRegex(ValueError, 'tabs or trailing whitespace'):
+            finalize(self.root)
+
+    def test_local_retry_strips_spaces_only_date_header(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate:   \n  Info:\n    - Pending.\n' + self.history)
+        expected = (SEPARATOR + 'Version: 0.1.1\n  Info:\n    - Pending.\n' + self.history)
+        (self.root / 'changelog.txt').write_text(text)
+        finalize(self.root)
+        self.assertEqual((self.root / 'changelog.txt').read_text(), expected)
+        self.assertNotIn('date', json.loads((self.root / 'info.json').read_text()))
+
+    def test_local_retry_strips_blank_date_preserves_crlf_history(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        crlf_older = (SEPARATOR + 'Version: 0.1.0\r\nDate: 2020-01-15\r\n  Info:\r\n'
+                      '    - First release.\r\n')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate:\n  Info:\n    - Pending.\n' + crlf_older)
+        expected = (SEPARATOR + 'Version: 0.1.1\n  Info:\n    - Pending.\n' + crlf_older)
+        (self.root / 'changelog.txt').write_bytes(text.encode('utf-8'))
+        finalize(self.root)
+        self.assertEqual((self.root / 'changelog.txt').read_bytes(), expected.encode('utf-8'))
+        self.assertNotIn('date', json.loads((self.root / 'info.json').read_text()))
+
+    def test_date_restamp_uses_the_release_please_tag_format(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n'
+                '    - Pending.\n' + self.history)
+        (self.root / 'changelog.txt').write_text(text)
+        config = {
+            'packages': {
+                '.': {'include-component-in-tag': True, 'component': 'Yuoki'},
+            },
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        self._commit_release()
+        self._git('tag', 'v0.1.1')
+        finalize(self.root, '2026-12-01')
+        self.assertIn('Date: 2026-12-01\n', (self.root / 'changelog.txt').read_text())
+        (self.root / 'changelog.txt').write_text(text)
+        self._git('tag', 'Yuoki-v0.1.1')
+        with self.assertRaisesRegex(ValueError, 'Release tag Yuoki-v0.1.1 already exists'):
+            finalize(self.root, '2031-04-05')
+        self.assertIn('Date: 2026-11-04\n', (self.root / 'changelog.txt').read_text())
+
+    def test_blank_date_line_counts_as_missing_for_stable_packages(self):
+        text = (SEPARATOR + 'Version: 0.1.1\nDate:   \n  Info:\n'
+                '    - Kept.\n' + self.history)
+        (self.root / 'changelog.txt').write_text(text)
+        with self.assertRaisesRegex(ValueError, 'no date'):
+            require_stable_dates({'name': 'Yuoki', 'version': '0.1.1'}, text)
+        spaced = text.replace('Date:   \n', 'Date: \n')
+        with self.assertRaisesRegex(ValueError, 'no date'):
+            require_stable_dates({'name': 'Yuoki', 'version': '0.1.1'}, spaced)
+
+    def test_unspaced_duplicate_date_is_rejected(self):
+        from release_metadata import validate_notes
+        text = (SEPARATOR + 'Version: 0.1.1\nDate:2026-11-04\nDate: 2026-12-01\n  Info:\n'
+                '    - Kept.\n' + self.history)
+        with self.assertRaisesRegex(ValueError, 'Duplicate changelog date'):
+            validate_notes(text, '0.1.1')
+
+    def test_local_retry_rejects_a_newest_section_without_entries(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n' + self.history)
+        (self.root / 'changelog.txt').write_text(text)
+        with self.assertRaisesRegex(ValueError, 'must contain entries'):
+            finalize(self.root)
+
+    def test_linked_worktree_local_tag_blocks_date_restamp(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n'
+                '    - Pending.\n' + self.history)
+        (self.root / 'changelog.txt').write_text(text)
+        self._commit_release()
+        self._git('commit', '--amend', '--no-edit')
+        worktree = self.root.parent / 'linked-wt'
+        subprocess.run(
+            ['git', 'worktree', 'add', '-q', str(worktree), '-b', 'player-notes'],
+            cwd=self.root, check=True)
+        self.addCleanup(
+            lambda: subprocess.run(
+                ['git', 'worktree', 'remove', '-f', str(worktree)],
+                cwd=self.root, check=False, capture_output=True))
+        self._git('tag', 'v0.1.1')
+        before_changelog = (worktree / 'changelog.txt').read_text()
+        before_info = (worktree / 'info.json').read_text()
+        with self.assertRaisesRegex(ValueError, 'Release tag v0.1.1 already exists'):
+            finalize(worktree, '2031-04-05')
+        self.assertEqual((worktree / 'changelog.txt').read_text(), before_changelog)
+        self.assertEqual((worktree / 'info.json').read_text(), before_info)
+
+    def test_nested_root_checks_release_tags(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        nested = self.root / 'mod'
+        nested.mkdir()
+        for name in ('info.json', 'changelog.txt'):
+            shutil.copy2(self.root / name, nested / name)
+        nested_github = nested / '.github'
+        nested_github.mkdir()
+        for name in ('version.txt', '.release-please-manifest.json'):
+            shutil.copy2(self.root / '.github' / name, nested_github / name)
+        self._commit_release()
+        self._git('tag', 'v0.1.1')
+        with self.assertRaisesRegex(ValueError, 'Release tag v0.1.1 already exists'):
+            finalize(nested, '2031-04-05')
+
+    def test_nested_root_defaults_component_in_tag_when_flag_omitted(self):
+        config = {
+            'packages': {
+                'mod': {'component': 'nested_mod'},
+            },
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        self.write_release('0.1.1', info_date='2026-11-04')
+        nested = self.root / 'mod'
+        nested.mkdir()
+        for name in ('info.json', 'changelog.txt'):
+            shutil.copy2(self.root / name, nested / name)
+        nested_github = nested / '.github'
+        nested_github.mkdir()
+        for name in ('version.txt', '.release-please-manifest.json'):
+            shutil.copy2(self.root / '.github' / name, nested_github / name)
+        self._commit_release()
+        self._git('tag', 'nested_mod-v0.1.1')
+        with self.assertRaisesRegex(ValueError, 'Release tag nested_mod-v0.1.1 already exists'):
+            finalize(nested, '2031-04-05')
+
+    def test_nested_root_uses_release_please_package_path_for_tags(self):
+        config = {
+            'include-component-in-tag': True,
+            'packages': {
+                'mod': {'component': 'nested_mod', 'include-component-in-tag': True},
+            },
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n'
+                '    - Pending.\n' + self.history)
+        nested = self.root / 'mod'
+        nested.mkdir()
+        (nested / 'info.json').write_text((self.root / 'info.json').read_text())
+        (nested / 'changelog.txt').write_text(text)
+        nested_github = nested / '.github'
+        nested_github.mkdir()
+        for name in ('version.txt', '.release-please-manifest.json'):
+            shutil.copy2(self.root / '.github' / name, nested_github / name)
+        self._commit_release()
+        self._git('tag', 'nested_mod-v0.1.1')
+        with self.assertRaisesRegex(ValueError, 'Release tag nested_mod-v0.1.1 already exists'):
+            finalize(nested, '2031-04-05')
+
+    def test_nested_root_uses_checkout_release_please_tag_format(self):
+        config = {
+            'include-component-in-tag': True,
+            'packages': {'.': {'component': 'Yuoki'}},
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        self.write_release('0.1.1', info_date='2026-11-04')
+        text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n'
+                '    - Pending.\n' + self.history)
+        nested = self.root / 'mod'
+        nested.mkdir()
+        (nested / 'info.json').write_text((self.root / 'info.json').read_text())
+        (nested / 'changelog.txt').write_text(text)
+        nested_github = nested / '.github'
+        nested_github.mkdir()
+        for name in ('version.txt', '.release-please-manifest.json'):
+            shutil.copy2(self.root / '.github' / name, nested_github / name)
+        self._commit_release()
+        self._git('tag', 'Yuoki-v0.1.1')
+        before_info = (nested / 'info.json').read_text()
+        with self.assertRaisesRegex(ValueError, 'Release tag Yuoki-v0.1.1 already exists'):
+            finalize(nested, '2031-04-05')
+        self.assertEqual((nested / 'changelog.txt').read_text(), text)
+        self.assertEqual((nested / 'info.json').read_text(), before_info)
+
+    def test_blank_date_header_allows_fragment_fold(self):
+        from release_metadata import stamp_current_section
+        current = (SEPARATOR + 'Version: 0.1.1\nDate:   \n  Info:\n'
+                   '    - Existing note.\n' + self.history)
+        folded = stamp_current_section(current, '  Bugfixes:\n    - Added.\n', '2026-12-07')
+        self.assertIn('Date: 2026-12-07\n', folded)
+        self.assertIn('    - Added.\n', folded)
+        self.assertIn('    - Existing note.\n', folded)
+        pending, _marker, _older = folded.partition(SEPARATOR + 'Version: 0.1.0\n')
+        self.assertEqual(pending.count('Date:'), 1)
+        self.assertNotIn('Date:   \n', pending)
+
+    def test_stable_packaging_rejects_a_second_date_header(self):
+        text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\nDate: 2026-12-01\n  Info:\n'
+                '    - Kept.\n' + self.history)
+        with self.assertRaisesRegex(ValueError, 'Duplicate changelog date'):
+            require_stable_dates({'name': 'Yuoki', 'version': '0.1.1', 'date': '2026-11-04'}, text)
+
+    def test_unreadable_parent_git_refuses_nested_restamp(self):
+        from release_metadata import _refuse_released_restamp
+        nested = self.root / 'mod'
+        nested.mkdir()
+        with patch('release_metadata._git_metadata_on_path', return_value=True):
+            from release_metadata import _GitRun
+            with patch('release_metadata._git', return_value=_GitRun(
+                    ('git',), 128, '', 'fatal: not a git repository')):
+                with self.assertRaisesRegex(ValueError, 'Could not read this checkout as a git work tree'):
+                    _refuse_released_restamp(nested, '0.1.1')
+
+    def test_date_restamp_requires_git(self):
+        self.write_release('0.1.1', info_date='2026-11-04')
+        (self.root / 'changelog.txt').write_text(
+            SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n    - Pending.\n' + self.history)
+        with patch.dict(os.environ, {'PATH': '/usr/bin:/bin'}):
+            with patch('release_metadata.shutil.which', return_value=None):
+                with self.assertRaisesRegex(ValueError, 'git is required'):
+                    finalize(self.root, '2026-12-01')
+
+    def test_origin_lookup_uses_a_timeout(self):
+        from release_metadata import _git
+        from release_metadata import _GitRun
+        with patch('release_metadata.subprocess.run') as run:
+            run.return_value = _GitRun((), 0, '', '')
+            _git(self.root, 'ls-remote', '--exit-code', 'origin', 'refs/tags/v0.0.1', timeout=30)
+            self.assertEqual(run.call_args.kwargs['timeout'], 30)
+
+    def test_origin_tag_lookup_timeout_is_controlled(self):
+        from release_metadata import _GitRun, _refuse_released_restamp, _git
+        self._commit_release()
+        with patch('release_metadata._git') as git_mock:
+            def side_effect(root, *args, timeout=None):
+                if args[:2] == ('ls-remote', '--exit-code'):
+                    return _GitRun((), 124, '', 'timed out')
+                return _git(root, *args, timeout=timeout)
+            git_mock.side_effect = side_effect
+            with patch('release_metadata._origin_configured', return_value=True):
+                with self.assertRaisesRegex(ValueError, 'Could not check origin for release tag'):
+                    _refuse_released_restamp(self.root, '9.9.9')
+
+    def test_release_tag_honors_top_level_tag_separator(self):
+        config = {
+            'include-component-in-tag': True,
+            'tag-separator': '/',
+            'packages': {'.': {'component': 'Yuoki'}},
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        from release_metadata import release_tag
+        self.assertEqual(release_tag(self.root, '1.2.3'), 'Yuoki/v1.2.3')
+
+    def test_release_tag_null_package_separator_inherits_top_level(self):
+        config = {
+            'include-component-in-tag': True,
+            'tag-separator': '/',
+            'packages': {'.': {'component': 'Yuoki', 'tag-separator': None}},
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        from release_metadata import release_tag
+        self.assertEqual(release_tag(self.root, '1.2.3'), 'Yuoki/v1.2.3')
+
+    def test_release_tag_honors_top_level_include_component_in_tag(self):
+        config = {
+            'include-component-in-tag': True,
+            'packages': {'.': {'component': 'Yuoki'}},
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        from release_metadata import release_tag
+        self.assertEqual(release_tag(self.root, '1.2.3'), 'Yuoki-v1.2.3')
+
+    def test_workflow_superseded_gate_skips_only_player_note_prep(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    '.github/workflows/release-please.yml').read_text()
+        self.assertIn('Skip normal runs superseded on main', workflow)
+        self.assertIn('gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha', workflow)
+        release_marker = '      - uses: googleapis/release-please-action@'
+        release_step = release_marker + workflow.split(release_marker, 1)[1].split('\n      - name:', 1)[0]
+        self.assertIn("if: inputs.retry_tag == ''", release_step)
+        self.assertNotIn('superseded', release_step)
+        finalize_step = workflow.split(
+            '      - name: Finalize player notes on the verified release branch\n', 1)[1]
+        finalize_step = finalize_step.split('\n      - name:', 1)[0]
+        self.assertIn("inputs.retry_tag == '' && steps.main_run.outputs.superseded != 'true'", finalize_step)
+        propose_step = release_marker + workflow.split(release_marker, 2)[2].split('\n      - name:', 1)[0]
+        self.assertIn("steps.main_run.outputs.superseded != 'true'", propose_step)
+
+
+class FragmentGrammarTests(unittest.TestCase):
+    def test_trailing_empty_category_is_rejected(self):
+        from changelog import entries
+        with self.assertRaisesRegex(ValueError, 'empty category Changes'):
+            list(entries('  Info:\n    - Kept.\n  Changes:\n', 'trailing.txt'))
 
 
 class ReleaseWorkflowGuard(unittest.TestCase):

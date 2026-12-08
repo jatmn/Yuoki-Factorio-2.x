@@ -76,6 +76,8 @@ def entries(text, label):
             lines.append(line)
         else:
             raise ValueError(f'{label}:{number}: expected a Factorio category or entry')
+    if category and not lines:
+        raise ValueError(f'{label}: empty category {category}')
     if not lines:
         raise ValueError(f'{label}: expected a nonempty changelog entry')
     yield category, lines
