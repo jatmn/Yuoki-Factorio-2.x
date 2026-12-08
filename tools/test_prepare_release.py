@@ -908,6 +908,7 @@ class ReleaseTests(unittest.TestCase):
             ('Date: \n', 'has no date'),
             ('Date:\n', 'has no date'),
             ('Date:   \n', 'has no date'),
+            ('Date:\t\n', 'has no date'),
             ('', 'has no date'),
         ):
             with self.subTest(replacement=replacement):
@@ -1239,22 +1240,67 @@ class ReleaseDateStamp(unittest.TestCase):
                     write_info_date(self.root, value)
                 self.assertEqual((self.root / 'info.json').read_text(), original_info)
 
-    def test_shared_continuation_is_rejected_before_notes_are_removed(self):
-        shared = '      in the same building.\n'
-        published = (self.root / 'changelog.txt').read_text()
-        before_info = (self.root / 'info.json').read_text()
+    def test_shared_continuation_finalizes_and_exact_duplicate_does_not(self):
+        shared = '      in the War Material Factory.\n'
         folded = self.root / 'fold-notes'
         notes = folded / 'changelog' / 'unreleased'
         notes.mkdir(parents=True)
         (folded / 'changelog.txt').write_text(self.history)
         (notes / 'one.txt').write_text('  Changes:\n    - First recipe.\n' + shared)
         (notes / 'two.txt').write_text('  Changes:\n    - Second recipe.\n' + shared)
-        with self.assertRaisesRegex(ValueError, 'Duplicate changelog entry'):
-            finalize(self.root, '2026-12-07', folded)
+        release_notes = self.root / 'changelog' / 'unreleased'
+        release_notes.mkdir(parents=True)
+        (release_notes / 'local.txt').write_text('  Changes:\n    - From the release tree.\n')
+        finalize(self.root, '2026-12-07', folded)
+        text = (self.root / 'changelog.txt').read_text()
+        self.assertEqual(text.count(shared), 2)
+        self.assertIn('    - First recipe.\n', text)
+        self.assertIn('    - Second recipe.\n', text)
+        self.assertFalse((release_notes / 'local.txt').exists())
+
+        published = (self.root / 'changelog.txt').read_text()
+        before_info = (self.root / 'info.json').read_text()
+        entry = '    - Same recipe.\n      in the same building.\n'
+        (notes / 'one.txt').write_text('  Changes:\n' + entry)
+        (notes / 'two.txt').write_text('  Changes:\n' + entry)
+        (release_notes / 'local.txt').write_text('  Changes:\n    - Keep this file.\n')
+        with self.assertRaisesRegex(ValueError, 'Duplicate changelog'):
+            finalize(self.root, '2026-12-08', folded)
         self.assertEqual((self.root / 'changelog.txt').read_text(), published)
         self.assertEqual((self.root / 'info.json').read_text(), before_info)
+        self.assertTrue((release_notes / 'local.txt').is_file())
         self.assertTrue((notes / 'one.txt').is_file())
         self.assertTrue((notes / 'two.txt').is_file())
+
+        duplicate = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-12-07\n  Changes:\n'
+                     + entry + entry + self.history)
+        (release_notes / 'local.txt').unlink()
+        (self.root / 'changelog.txt').write_text(duplicate)
+        with self.assertRaisesRegex(ValueError, 'Duplicate changelog entry'):
+            finalize(self.root, '2026-12-09')
+        self.assertEqual((self.root / 'changelog.txt').read_text(), duplicate)
+        self.assertEqual((self.root / 'info.json').read_text(), before_info)
+
+    def test_retry_rejects_a_malformed_section_before_changing_metadata(self):
+        current = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-12-07\n  Changes:\n'
+                   '    - Note.\t\n' + self.history)
+        self.write_release('0.1.1')
+        (self.root / 'changelog.txt').write_text(current)
+        before_info = (self.root / 'info.json').read_text()
+        with self.assertRaisesRegex(ValueError, 'tabs or trailing whitespace'):
+            finalize(self.root)
+        self.assertEqual((self.root / 'changelog.txt').read_text(), current)
+        self.assertEqual((self.root / 'info.json').read_text(), before_info)
+
+    def test_heading_only_newest_section_is_rejected_before_writing(self):
+        current = SEPARATOR + 'Version: 0.1.1\nDate: 2026-10-09\n  Changes:\n' + self.history
+        self.write_release('0.1.1', info_date='2026-10-09')
+        (self.root / 'changelog.txt').write_text(current)
+        before_info = (self.root / 'info.json').read_text()
+        with self.assertRaisesRegex(ValueError, 'Newest changelog section must contain entries'):
+            finalize(self.root, '2026-12-07')
+        self.assertEqual((self.root / 'changelog.txt').read_text(), current)
+        self.assertEqual((self.root / 'info.json').read_text(), before_info)
 
     def test_real_changelog_history_still_passes_note_validation(self):
         from release_metadata import validate_notes
@@ -1311,7 +1357,8 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertEqual(json.loads((self.root / 'info.json').read_text())['date'], '2026-12-07')
 
         self._git('tag', '-d', 'v0.1.1')
-        bare = self.root.parent / 'origin.git'
+        bare = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bare, True)
         subprocess.run(['git', 'init', '--bare', '-q', str(bare)], check=True)
         self._git('remote', 'add', 'origin', str(bare))
         self._git('push', '-q', 'origin', 'HEAD:refs/tags/v0.1.1')
@@ -1325,6 +1372,13 @@ class ReleaseDateStamp(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Could not check origin for v0.1.1'):
             finalize(self.root, '2031-02-04')
         self.assertEqual((self.root / 'changelog.txt').read_text(), before)
+        self._git('remote', 'set-url', 'origin', str(self.root.parent / 'not-a-repo'))
+        with self.assertRaisesRegex(ValueError, 'Could not check origin for v0.1.1'):
+            finalize(self.root, '2031-02-04')
+        self.assertEqual((self.root / 'changelog.txt').read_text(), before)
+        self._git('remote', 'remove', 'origin')
+        finalize(self.root, '2031-02-05')
+        self.assertIn('Date: 2031-02-05\n', (self.root / 'changelog.txt').read_text())
 
 
 class ReleaseWorkflowGuard(unittest.TestCase):
@@ -1339,16 +1393,12 @@ class ReleaseWorkflowGuard(unittest.TestCase):
         notes_at = finalize.index('python3 tools/release_metadata.py --notes-from "$source"')
         self.assertLess(finalize.rindex('main="$(read_main_tip)"', 0, notes_at), notes_at)
         self.assertLess(push.index('main="$(read_main_tip)"'), push.index('credential.helper=!gh auth git-credential'))
-        function = '\n'.join(
-            line[10:] for line in finalize[finalize.index('          read_main_tip()'):].splitlines())
-        function = function.split('\n}\n', 1)[0] + '\n}\n'
-        check = (
-            'main="$(read_main_tip)"\n'
-            'if [ "$main" != "$GITHUB_SHA" ]; then\n'
-            '  echo "::notice::Main advanced. The newer main run will prepare its notes."\n'
-            '  exit 0\n'
-            'fi\n'
-        )
+
+        def run_block(step, start, end):
+            chunk = step[step.index(start):]
+            chunk = chunk[:chunk.index(end) + len(end)]
+            return '\n'.join(line[10:] for line in chunk.splitlines()) + '\n'
+
         script_dir = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__('shutil').rmtree(script_dir))
         git = script_dir / 'git'
@@ -1356,18 +1406,29 @@ class ReleaseWorkflowGuard(unittest.TestCase):
         git.chmod(0o755)
         env = {**os.environ, 'PATH': str(script_dir) + os.pathsep + os.environ['PATH'],
                'GITHUB_SHA': 'a' * 40}
-        failed = subprocess.run(['bash', '-e', '-c', function + check],
-                                capture_output=True, text=True, env=env)
-        self.assertNotEqual(failed.returncode, 0, failed.stdout)
-        self.assertNotIn('Main advanced', failed.stdout)
-        self.assertIn('git ls-remote failed', failed.stderr)
+        for step in (finalize, push):
+            script = (
+                run_block(step, '          read_main_tip() {', '\n          }\n')
+                + run_block(step, '          main="$(read_main_tip)"\n', '\n          fi\n')
+            )
+            failed = subprocess.run(['bash', '-e', '-c', script],
+                                    capture_output=True, text=True, env=env)
+            self.assertNotEqual(failed.returncode, 0, failed.stdout)
+            self.assertNotIn('Main advanced', failed.stdout)
+            self.assertIn('git ls-remote failed', failed.stderr)
         git.write_text('#!/bin/sh\nif [ "$1" = ls-remote ]; then printf "%s\\trefs/heads/main\\n" "$TIP"; exit 0; fi\nexit 0\n')
-        moved = subprocess.run(
-            ['bash', '-e', '-c', function + check + 'echo copied\n'],
-            capture_output=True, text=True, env={**env, 'TIP': 'b' * 40})
-        self.assertEqual(moved.returncode, 0, moved.stderr)
-        self.assertIn('Main advanced', moved.stdout)
-        self.assertNotIn('copied', moved.stdout)
+        for step in (finalize, push):
+            script = (
+                run_block(step, '          read_main_tip() {', '\n          }\n')
+                + run_block(step, '          main="$(read_main_tip)"\n', '\n          fi\n')
+                + 'echo copied\n'
+            )
+            moved = subprocess.run(
+                ['bash', '-e', '-c', script],
+                capture_output=True, text=True, env={**env, 'TIP': 'b' * 40})
+            self.assertEqual(moved.returncode, 0, moved.stderr)
+            self.assertIn('Main advanced', moved.stdout)
+            self.assertNotIn('copied', moved.stdout)
 
 
 if __name__ == '__main__':

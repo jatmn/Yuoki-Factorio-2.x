@@ -214,7 +214,9 @@ timezone defaults to `America/Los_Angeles`. The release workflow does not pass a
 It calls `tools/release_metadata.py --notes-from`, so a timezone
 in that config file is the one that is used. `--date` overrides the day,
 including a date already written on the pending section, unless that version's
-release tag already exists locally or on origin. `--now` supplies a
+release tag already exists locally or on origin. The tag check runs in a git
+work tree. A directory that is not a work tree has no local tags and no
+origin, so `--date` still writes there. `--now` supplies a
 timezone-aware instant when `--date` is omitted. A local retry without
 `--notes-from` and without `--date` copies a prepared `YYYY-MM-DD` into
 `info.json` and does not pick a new day. When that section has no copyable

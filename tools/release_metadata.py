@@ -207,6 +207,20 @@ def validate_notes(text, expected):
             raise ValueError('Changelog versions must be unique and newest first')
         previous = version
         category, has_entry, has_date, entries_seen = None, False, False, set()
+        pending, saw_entry = [], False
+
+        def _remember_entry():
+            """One entry is the bullet plus its continuations, matching collect()."""
+            nonlocal saw_entry
+            if not pending:
+                return
+            key = (category, tuple(pending))
+            if key in entries_seen:
+                raise ValueError('Duplicate changelog entry')
+            entries_seen.add(key)
+            pending.clear()
+            saw_entry = True
+
         for line in lines:
             if '\t' in line or (not legacy and line.rstrip() != line):
                 raise ValueError('Changelog contains tabs or trailing whitespace')
@@ -217,17 +231,20 @@ def validate_notes(text, expected):
                     raise ValueError('Duplicate changelog date')
                 has_date = True
             elif re.fullmatch(r'  \S.*:', line):
+                _remember_entry()
                 category, has_entry = line[2:-1], False
             elif line.startswith('    - ') or line.startswith('      '):
                 if category is None or (line.startswith('      ') and not has_entry):
                     raise ValueError('Changelog entry lacks a category or preceding entry')
-                key = (category, line[6:])
-                if key in entries_seen:
-                    raise ValueError('Duplicate changelog entry')
-                entries_seen.add(key)
+                if line.startswith('    - '):
+                    _remember_entry()
+                pending.append(line)
                 has_entry = True
             else:
                 raise ValueError('Invalid changelog line')
+        _remember_entry()
+        if not legacy and not saw_entry:
+            raise ValueError('Newest changelog section must contain entries')
 
 
 def notes_dir(root, layout=None):
@@ -426,7 +443,9 @@ def require_stable_dates(info, text):
         raise ValueError('Changelog must begin with the Factorio 99-dash separator')
     section, _separator, _older = _split_on_separator(normalized[len(SEPARATOR):])
     stamped = _section_day(section)
-    if not stamped:
+    # A tab-only Date line is not legacy text such as 30. 10. 2026. lstrip
+    # removes spaces, so a tab would otherwise pass as a present non-ISO date.
+    if not stamped or not stamped.strip():
         raise ValueError('Stable release newest changelog section has no date')
     if re.fullmatch(r'\d{4}-\d{2}-\d{2}', stamped):
         if not _copyable_day(stamped):
@@ -632,11 +651,21 @@ def _refuse_released_restamp(root, version):
         )
     if remote.returncode == 2:
         return
-    # A checkout with no origin has no remote tag. Any other lookup failure
-    # must not be treated as "the version is unreleased".
-    if remote.returncode == 128 and 'does not appear to be a git repository' in remote.stderr:
+    # A checkout with no origin remote has no remote tag. Git uses the same
+    # "does not appear to be a git repository" text when a configured origin
+    # points at a missing path, so that text is not proof the remote is absent.
+    if (remote.returncode == 128
+            and 'does not appear to be a git repository' in remote.stderr
+            and not _origin_configured(root)):
         return
     raise ValueError(f'Could not check origin for {tag}')
+
+
+def _origin_configured(root):
+    listed = _git(root, 'remote')
+    if listed.returncode != 0:
+        raise ValueError('Could not list git remotes')
+    return 'origin' in listed.stdout.split()
 
 
 def finalize(root, day=None, source=None, now=None, layout=None):
@@ -668,7 +697,9 @@ def finalize(root, day=None, source=None, now=None, layout=None):
             return
         # A retry with no explicit day copies a prepared YYYY-MM-DD into info.json
         # and does not pick a new day. Any other date text stays in the changelog.
-        # A stale info.json date is removed so packaging agrees.
+        # A stale info.json date is removed so packaging agrees. The changelog
+        # bytes stay, but they still have to be publishable before info.json changes.
+        validate_notes(text, info['version'])
         section, _separator, _older = _split_on_separator(normalized[len(header):])
         stamped = _section_day(section)
         if _copyable_day(stamped):
