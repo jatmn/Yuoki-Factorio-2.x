@@ -1628,6 +1628,16 @@ class ReleaseDateStamp(unittest.TestCase):
         from release_metadata import release_tag
         self.assertEqual(release_tag(self.root, '1.2.3'), 'Yuoki/v1.2.3')
 
+    def test_release_tag_null_package_separator_inherits_top_level(self):
+        config = {
+            'include-component-in-tag': True,
+            'tag-separator': '/',
+            'packages': {'.': {'component': 'Yuoki', 'tag-separator': None}},
+        }
+        (self.root / '.github' / 'release-please-config.json').write_text(json.dumps(config) + '\n')
+        from release_metadata import release_tag
+        self.assertEqual(release_tag(self.root, '1.2.3'), 'Yuoki/v1.2.3')
+
     def test_release_tag_honors_top_level_include_component_in_tag(self):
         config = {
             'include-component-in-tag': True,

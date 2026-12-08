@@ -762,8 +762,10 @@ def release_tag(root, version):
     if not isinstance(component, str) or not component.strip() or re.search(r'\s', component):
         raise ValueError('release-please include-component-in-tag needs a component name')
     tag_separator = config.get('tag-separator', '-')
-    if isinstance(package, dict) and 'tag-separator' in package:
-        tag_separator = package['tag-separator']
+    if isinstance(package, dict):
+        package_separator = package.get('tag-separator')
+        if package_separator is not None:
+            tag_separator = package_separator
     return f'{component.strip()}{tag_separator}v{version}'
 
 
