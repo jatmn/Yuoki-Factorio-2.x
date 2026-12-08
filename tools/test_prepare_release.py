@@ -477,7 +477,8 @@ class ReleaseTests(unittest.TestCase):
                          '.github/.release-please-manifest.json')
                 self.git('commit', '-qam', 'docs: update release records')
                 result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script],
-                                        cwd=self.root, env={**os.environ, 'BASE': base},
+                                        cwd=self.root, env={**os.environ, 'BASE': base,
+                                                            'GITHUB_ACTIONS': ''},
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
@@ -529,7 +530,66 @@ class ReleaseTests(unittest.TestCase):
                 self.git('commit', '-qam', 'docs: restore published changelog')
                 result = subprocess.run(
                     ['bash', '-e', '-o', 'pipefail', '-c', script], cwd=self.root,
-                    env={**os.environ, 'BASE': base}, capture_output=True, text=True)
+                    env={**os.environ, 'BASE': base, 'GITHUB_ACTIONS': ''},
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected:
+                    self.assertIn('newest published tag', result.stdout + result.stderr)
+
+    def test_ci_skips_a_draft_tag_on_the_failed_release(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        markdown = self.root / 'docs/CHANGELOG.md'
+        markdown.parent.mkdir()
+        markdown.write_text('# Changelog\n\n## 1.3.1\n\n- Released notes.\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'chore: publish 1.3.1')
+        self.git('update-ref', 'refs/tags/v1.3.1', 'HEAD')
+        player_131 = self.git('show', 'HEAD:changelog.txt')
+        markdown_131 = self.git('show', 'HEAD:docs/CHANGELOG.md')
+        self.version_files('1.3.2')
+        markdown.write_text('# Changelog\n\n## 1.3.2\n\n- Abandoned draft.\n')
+        (self.root / 'changelog.txt').write_bytes(
+            b'-' * 99 + b'\nVersion: 1.3.2\nDate: 2026-12-02\n  Info:\n    - Abandoned.\n' + player_131)
+        self.git('add', '--', 'changelog.txt', 'docs/CHANGELOG.md')
+        self.git('commit', '-qam', 'chore: merge abandoned 1.3.2')
+        self.git('update-ref', 'refs/tags/v1.3.2', 'HEAD')
+        base = self.git('rev-parse', 'HEAD').decode().strip()
+        cli = self.workspace / 'gh'
+        cli.write_text(
+            '#!/bin/sh\n'
+            'if [ "$DRAFT_132" = fail ]; then exit 1; fi\n'
+            'if [ "$DRAFT_132" = true ]; then printf \'%s\\n\' v1.3.1; exit 0; fi\n'
+            'printf \'%s\\n\' v1.3.2\n'
+            'printf \'%s\\n\' v1.3.1\n'
+        )
+        cli.chmod(0o755)
+        script = workflow_block('ci.yml', 'Protect the assembled changelogs on main')
+        env = {**os.environ, 'BASE': base, 'GITHUB_ACTIONS': 'true',
+               'PATH': str(self.workspace) + os.pathsep + os.environ['PATH']}
+        # v1.3.2 is the tag on the failed merge. A draft release is absent from
+        # the published list, so 1.3.1 is the restore target. A published 1.3.2
+        # stays the target. Naming 1.3.2 while the files are the 1.3.1 bytes
+        # still fails. A failed release list keeps the draft tag.
+        cases = (
+            ('true', '1.3.1', 0),
+            ('false', '1.3.1', 1),
+            ('true', '1.3.2', 1),
+            ('fail', '1.3.1', 1),
+        )
+        for draft, version, expected in cases:
+            with self.subTest(draft=draft, version=version):
+                self.git('reset', '--hard', base)
+                markdown.write_bytes(markdown_131)
+                (self.root / 'changelog.txt').write_bytes(player_131)
+                (self.root / '.github/.release-please-manifest.json').write_text(
+                    json.dumps({'.': version}) + '\n')
+                self.git('add', '--', 'changelog.txt', 'docs/CHANGELOG.md',
+                         '.github/.release-please-manifest.json')
+                self.git('commit', '-qam', 'docs: restore published changelog')
+                result = subprocess.run(
+                    ['bash', '-e', '-o', 'pipefail', '-c', script], cwd=self.root,
+                    env={**env, 'DRAFT_132': draft}, capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected:
                     self.assertIn('newest published tag', result.stdout + result.stderr)

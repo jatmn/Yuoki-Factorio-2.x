@@ -144,8 +144,11 @@ during recovery.
    it with `{".": "1.3.1"}`. Determine that previous version from the published
    GitHub release and its tag, not from the advanced manifest or `info.json`.
    CI accepts the changelog restore only when that version is the newest
-   `vMAJOR.MINOR.PATCH` tag that is an ancestor of the pull request base.
-   Restoring an older tag would delete sections published after it.
+   published `vMAJOR.MINOR.PATCH` tag that is an ancestor of the pull request
+   base. A tag whose GitHub release is still a draft does not count, so this
+   pull request can restore the last published tag while the abandoned draft
+   and its tag still exist. Restoring an older published tag would delete
+   sections published after it.
    Do not edit published changelog sections. The failed version's own section
    was never published. Delete that unpublished section in this corrective PR
    so a higher replacement version does not ship it as history. In the same
