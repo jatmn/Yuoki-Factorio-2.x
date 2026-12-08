@@ -51,14 +51,24 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           # Ordinary pull requests must not edit assembled changelogs. Abandoned-release
-          # recovery may restore either file, but only to the published tag named by the
-          # manifest, and only together with that manifest change.
+          # recovery may restore either file, but only to the newest published tag
+          # that is an ancestor of the base, and only together with that manifest change.
+          # An older ancestor still matches its own bytes and would drop later sections.
           player_changed=0
           markdown_changed=0
           if ! git diff --quiet "$BASE" HEAD -- changelog.txt; then player_changed=1; fi
           if ! git diff --quiet "$BASE" HEAD -- docs/CHANGELOG.md; then markdown_changed=1; fi
           if [ "$player_changed" = 0 ] && [ "$markdown_changed" = 0 ]; then exit 0; fi
 
+          latest=$(
+            git tag --list 'v[0-9]*.[0-9]*.[0-9]*' |
+            while IFS= read -r tag; do
+              ver=${tag#v}
+              [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+              git merge-base --is-ancestor "$tag" "$BASE" || continue
+              printf '%s\n' "$ver"
+            done | sort -V | tail -n 1
+          )
           manifest=.github/.release-please-manifest.json
           if ! git diff --quiet "$BASE" HEAD -- "$manifest"; then
             version=$(git show "HEAD:$manifest" | jq -r '.["."] // ""')
@@ -67,6 +77,7 @@ jobs:
               exit 0
             fi
             if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+               [ "$version" = "$latest" ] &&
                git merge-base --is-ancestor "refs/tags/v$version" "$BASE"; then
               player_ok=1
               markdown_ok=1
@@ -82,10 +93,10 @@ jobs:
             fi
           fi
           if [ "$player_changed" = 1 ]; then
-            echo '::error::Use changelog/unreleased/<name>.txt for player notes. The release PR updates changelog.txt. An abandoned release may restore changelog.txt only to the published tag named by the manifest.'
+            echo '::error::Use changelog/unreleased/<name>.txt for player notes. The release PR updates changelog.txt. An abandoned release may restore changelog.txt only to the newest published tag that is an ancestor of the base, named by the manifest.'
             exit 1
           fi
-          echo '::error::The release PR generates docs/CHANGELOG.md. For an abandoned release, restore the changelog with the manifest.'
+          echo '::error::The release PR generates docs/CHANGELOG.md. For an abandoned release, restore the changelog to the newest published tag that is an ancestor of the base, and name that tag in the manifest.'
           exit 1
 
   lua:

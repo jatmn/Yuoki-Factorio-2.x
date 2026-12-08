@@ -481,6 +481,59 @@ class ReleaseTests(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
+    def test_ci_rejects_rollback_past_the_latest_published_tag(self):
+        self.git('config', 'user.email', 'release@example.test')
+        self.git('config', 'user.name', 'Release test')
+        markdown = self.root / 'docs/CHANGELOG.md'
+        markdown.parent.mkdir()
+        markdown.write_text('# Changelog\n\n## 1.3.1\n\n- Released notes.\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'chore: publish 1.3.1')
+        self.git('update-ref', 'refs/tags/v1.3.1', 'HEAD')
+        player_131 = self.git('show', 'HEAD:changelog.txt')
+        markdown_131 = self.git('show', 'HEAD:docs/CHANGELOG.md')
+        self.version_files('1.3.2')
+        markdown.write_text('# Changelog\n\n## 1.3.2\n\n- Second release.\n')
+        player_132 = b'-' * 99 + b'\nVersion: 1.3.2\nDate: 2026-12-02\n  Info:\n    - Published.\n' + player_131
+        (self.root / 'changelog.txt').write_bytes(player_132)
+        self.git('add', '--', 'changelog.txt', 'docs/CHANGELOG.md')
+        self.git('commit', '-qm', 'chore: publish 1.3.2')
+        self.git('update-ref', 'refs/tags/v1.3.2', 'HEAD')
+        markdown_132 = self.git('show', 'HEAD:docs/CHANGELOG.md')
+        tree = self.git('rev-parse', 'HEAD^{tree}').decode().strip()
+        side = subprocess.check_output(
+            ['git', 'commit-tree', tree, '-m', 'unmerged'], cwd=self.root).decode().strip()
+        self.git('update-ref', 'refs/tags/v9.9.9', side)
+        self.version_files('1.3.3')
+        markdown.write_text('# Changelog\n\n## 1.3.3\n\n- Unpublished.\n')
+        (self.root / 'changelog.txt').write_bytes(
+            b'-' * 99 + b'\nVersion: 1.3.3\nDate: 2026-12-03\n  Info:\n    - Abandoned.\n' + player_132)
+        self.git('add', '--', 'changelog.txt', 'docs/CHANGELOG.md')
+        self.git('commit', '-qam', 'chore: prepare 1.3.3')
+        base = self.git('rev-parse', 'HEAD').decode().strip()
+        script = workflow_block('ci.yml', 'Protect the assembled changelogs on main')
+        cases = (
+            ('1.3.2', markdown_132, player_132, 0),
+            ('1.3.1', markdown_131, player_131, 1),
+            ('1.3.2', markdown_132, player_131, 1),
+            ('9.9.9', markdown_132, player_132, 1),
+        )
+        for version, markdown_bytes, player, expected in cases:
+            with self.subTest(version=version, expected=expected):
+                markdown.write_bytes(markdown_bytes)
+                (self.root / 'changelog.txt').write_bytes(player)
+                (self.root / '.github/.release-please-manifest.json').write_text(
+                    json.dumps({'.': version}) + '\n')
+                self.git('add', '--', 'changelog.txt', 'docs/CHANGELOG.md',
+                         '.github/.release-please-manifest.json')
+                self.git('commit', '-qam', 'docs: restore published changelog')
+                result = subprocess.run(
+                    ['bash', '-e', '-o', 'pipefail', '-c', script], cwd=self.root,
+                    env={**os.environ, 'BASE': base}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected:
+                    self.assertIn('newest published tag', result.stdout + result.stderr)
+
     def tool(self, name, *args):
         return subprocess.run([sys.executable, str(self.root / 'tools' / name), *args],
                               cwd=self.root, capture_output=True, text=True)
@@ -1085,11 +1138,35 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertIn('The release workflow does not pass a date', docs)
 
     def test_readme_placeholder_is_not_a_player_note(self):
+        release_notes = self.root / 'changelog' / 'unreleased'
+        release_notes.mkdir(parents=True)
+        (release_notes / 'fix.txt').write_text('  Bugfixes:\n    - From the release worktree.\n')
+        (release_notes / 'README.md').write_text('placeholder\n')
+        (release_notes / '.gitkeep').write_text('')
+        self.assertTrue((release_notes / 'fix.txt').is_file())
         finalize(self.root, '2026-11-04', self.source)
         text = (self.root / 'changelog.txt').read_text()
         self.assertNotIn('not a player note', text)
+        self.assertNotIn('From the release worktree.', text)
         self.assertIn('    - Keep delivered cargo.\n', text)
-        self.assertFalse((self.root / 'changelog/unreleased/fix.txt').exists())
+        self.assertFalse((release_notes / 'fix.txt').exists())
+        self.assertTrue((release_notes / 'README.md').is_file())
+        self.assertTrue((release_notes / '.gitkeep').is_file())
+        self.assertTrue((self.source / 'changelog' / 'unreleased' / 'fix.txt').is_file())
+
+    def test_noncanonical_release_day_is_rejected_before_writing(self):
+        from release_metadata import write_info_date
+        original_info = (self.root / 'info.json').read_text()
+        original_changelog = (self.root / 'changelog.txt').read_text()
+        for value in ('2026-W01-1', '20261207', '2026-02-30'):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, 'YYYY-MM-DD'):
+                    finalize(self.root, value, self.source)
+                self.assertEqual((self.root / 'info.json').read_text(), original_info)
+                self.assertEqual((self.root / 'changelog.txt').read_text(), original_changelog)
+                with self.assertRaisesRegex(ValueError, 'YYYY-MM-DD'):
+                    write_info_date(self.root, value)
+                self.assertEqual((self.root / 'info.json').read_text(), original_info)
 
 
 if __name__ == '__main__':

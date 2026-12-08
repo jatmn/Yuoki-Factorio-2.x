@@ -301,6 +301,8 @@ def _render_info(info, indent=2):
 
 def write_info_date(root, day, layout=None):
     """Set info.json's top-level date, keeping every other field. The key sits after version."""
+    if not _copyable_day(day):
+        raise ValueError('info.json date must be YYYY-MM-DD')
     layout = layout or LAYOUT
     path = root / layout['info']
     original = path.read_text()
@@ -505,7 +507,12 @@ def finalize(root, day=None, source=None, now=None, layout=None):
     root = Path(root)
     info = read_info(root, layout)
     explicit_day = day is not None
-    day = pacific_today(now, layout['timezone']) if day is None else date.fromisoformat(day).isoformat()
+    # fromisoformat accepts ISO week dates and YYYYMMDD, then isoformat rewrites
+    # them. 2026-W01-1 would otherwise become 2025-12-29.
+    if day is None:
+        day = pacific_today(now, layout['timezone'])
+    elif not _copyable_day(day):
+        raise ValueError('Release day must be YYYY-MM-DD')
     path = root / layout['changelog']
     text = _read_kept(path)
     normalized = _as_lf(text)

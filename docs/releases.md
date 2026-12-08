@@ -143,6 +143,9 @@ during recovery.
    replace the file with `{}`. If 1.3.1 was published and 1.3.2 failed, replace
    it with `{".": "1.3.1"}`. Determine that previous version from the published
    GitHub release and its tag, not from the advanced manifest or `info.json`.
+   CI accepts the changelog restore only when that version is the newest
+   `vMAJOR.MINOR.PATCH` tag that is an ancestor of the pull request base.
+   Restoring an older tag would delete sections published after it.
    Do not edit published changelog sections. The failed version's own section
    was never published. Delete that unpublished section in this corrective PR
    so a higher replacement version does not ship it as history. In the same
