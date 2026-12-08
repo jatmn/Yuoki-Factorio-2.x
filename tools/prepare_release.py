@@ -6,8 +6,8 @@ from pathlib import Path
 import re
 
 from package import ROOT, pack, release_source
-from release_changelog import fragment_paths, notes_for_version
-from release_metadata import require_stable_dates
+from release_changelog import notes_for_version
+from release_metadata import fragment_files, notes_dir, require_stable_dates
 from validate_package import validate
 
 
@@ -30,8 +30,8 @@ def prepare(tag, output):
     # Only the newest section must carry a date. Older released sections, including
     # 1.3.2 and 1.3.3, are left as published.
     require_stable_dates(info, changelog)
-    if any(fragment_paths()):
-        raise ValueError('Finalize and consume all player notes before releasing')
+    if fragment_files(notes_dir(ROOT)):
+        raise ValueError('Finalize and remove player changelog fragments before building a release')
     output.mkdir(parents=True, exist_ok=True)
     archive = pack(output)
     validate(output)

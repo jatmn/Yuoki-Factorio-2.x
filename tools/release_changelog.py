@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate pending Factorio notes and assemble them for the release metadata tool."""
+"""Validate pending Factorio notes against the shared changelog fragment rules."""
 import argparse
 import json
 import os
@@ -77,6 +77,9 @@ def fragment_paths(root=None, notes=FRAGMENTS):
         if not metadata.startswith(b'100644 '):
             raise ValueError(f'Player note must be a non-executable regular file: {path}')
         note = PurePosixPath(path)
+        # Placeholders keep the empty folder in git. They are not player notes.
+        if note.name in {'README.md', '.gitkeep'}:
+            continue
         if note.parent.as_posix() != notes or note.suffix != '.txt':
             raise ValueError(f'Expected {notes}/<name>.txt: {path}')
         yield path
@@ -91,6 +94,8 @@ def snapshot_notes(directory):
         raise ValueError('changelog/unreleased must be a directory')
     files = []
     for path in sorted(directory.iterdir(), key=lambda item: item.name):
+        if path.name in {'README.md', '.gitkeep'}:
+            continue
         if path.is_symlink() or not path.is_file() or path.suffix != '.txt':
             raise ValueError(f'Player notes must be .txt files in changelog/unreleased: {path.name}')
         files.append(path)
@@ -124,7 +129,10 @@ def collect_fragments(paths, read, entries):
 
 def check():
     notes_for_version(release_source('changelog.txt').read_bytes().decode('utf-8'), read_version())
-    collect_fragments(fragment_paths(), lambda path: release_source(path).read_text(), {})
+    paths = [Path(ROOT) / relative for relative in fragment_paths()]
+    if paths:
+        from changelog import collect
+        collect(paths)
 
 
 def category_order(category):

@@ -11,10 +11,11 @@ Release Please uses those titles to generate `docs/CHANGELOG.md` and the GitHub
 release notes. It calculates the version from the published release and updates
 `info.json`, `.github/version.txt` and the Release Please manifest together.
 
-For a player-facing change, add a new file named for the change under
-`changelog/unreleased/`. Use two spaces before the category, four before each
-bullet and six before a continuation line. A file named `washer-fluid-paths.txt`
-could contain the following:
+For a player-facing change, add one `*.txt` file under `changelog/unreleased/`.
+`README.md` and `.gitkeep` in that folder are placeholders, not player notes.
+Use two spaces before the category, four before each bullet and six before a
+continuation line. A file named `washer-fluid-paths.txt` could contain the
+following:
 
 ```text
   Bugfixes:
@@ -33,9 +34,25 @@ a fragment.
    version in `changelog.txt` and remove the consumed files on the release PR.
    Each refresh stamps today in `America/Los_Angeles` (`YYYY-MM-DD`) on that
    newest section and on the top-level `date` in `info.json`, adding the key
-   when it is missing. A later refresh overwrites both. Older released sections
-   stay as they were published. Versions 1.3.2 and 1.3.3 have no date; they are
-   not backfilled. A release with no fragments gets an explicit player note.
+   when it is missing. A later refresh overwrites both. When the proposed
+   version is already the newest committed section, the stamp replaces that
+   date in place and folds fragment lines into the section. A newer version
+   prepends a section. Older released sections stay as they were published,
+   including dotted dates such as `30. 10. 2026`. Versions 1.3.2 and 1.3.3
+   have no date; they are not backfilled. A release with no fragments gets an
+   explicit player note.
+   Release Please is configured with top-level `"always-update": true`.
+   `googleapis/release-please-action` v4.4.1 runs release-please 17.3.0, which
+   reads that key from the top of `release-please-config.json` and updates the
+   open release PR on every `main` push, including a same-day `docs:` or
+   `chore:` merge whose generated notes do not change. Finalize then runs and
+   removes the fragment files. If the release branch is still not based on
+   that main commit, finalize records a notice and skips without failing.
+   Fragments and the pending date are applied on the next refresh that moves
+   the release branch onto that main commit.
+   `main` must not still have unreleased `.txt` fragments when the release
+   PR merges. Finalize deletes those files on the release branch, so that
+   branch does not already contain them.
 3. Review both changelogs and a passing **CI result** on the finalized commit.
    Mark the PR ready and merge when ready to publish.
    Keep Release Please's branch, title/body structure and autorelease labels.
@@ -126,8 +143,18 @@ during recovery.
    replace the file with `{}`. If 1.3.1 was published and 1.3.2 failed, replace
    it with `{".": "1.3.1"}`. Determine that previous version from the published
    GitHub release and its tag, not from the advanced manifest or `info.json`.
-   Keep `info.json`, `.github/version.txt` and the changelog at the failed
-   version so the next proposal can carry forward its consumed player notes.
+   Do not edit published changelog sections. The failed version's own section
+   was never published. Delete that unpublished section in this corrective PR
+   so a higher replacement version does not ship it as history. In the same
+   change, set `info.json` `version`, its top-level `date`, and
+   `.github/version.txt` to the newest section that remains. Copy that
+   section's `Date` into `info.json` when the date is `YYYY-MM-DD`. Leaving
+   `info.json` on the failed version while `changelog.txt` starts at the
+   previous section fails the stable-date check on this PR, and
+   `release_metadata.py --notes-from` then rejects `main`. The prepare step
+   prepends a new section; it does not delete a failed section. Put the notes
+   that should ship in `changelog/unreleased/*.txt` on `main`. The workflow
+   reads fragments from `main`, not from the release PR.
    Use a `fix:` corrective PR title and review
    and merge the correction. Leave the failed draft in place during this step:
    the normal workflow is expected to stop at its unpublished-draft guard.
@@ -148,10 +175,12 @@ during recovery.
    Please propose a new draft PR from the previous published boundary, or the
    original bootstrap boundary for the first release. Inspect the replacement
    PR's calculated version. For example, after published 1.3.1 and failed 1.3.2,
-   a new `feat:` can make the replacement 1.4.0. The workflow combines the
-   failed release's player notes with any new fragments under the proposed
-   version. Verify that the PR's manifest, `info.json`, version file and
-   changelog agree and the generated notes cover the corrected release.
+   a new `feat:` can make the replacement 1.4.0. The fragments from step 3
+   must already be on `main`. Step 3 left the newest committed section at the
+   last published version, and the replacement version is newer, so the prepare
+   step prepends that version, stamps the configured-timezone day, and removes
+   the fragments. Published sections stay as they are. Verify the PR's
+   manifest, `info.json`, version file and changelog agree.
    Recheck this agreement after further normal merges update the proposal.
    Mark ready and merge only when the correction is ready.
    That new release PR merge supplies the new immutable packaging commit.
@@ -171,17 +200,20 @@ python3 tools/release_metadata.py --notes-from /path/to/main-snapshot
 python3 tools/prepare_release.py --tag v1.3.1
 ```
 
-`tools/release_metadata.py` is the command the other Factorio repos run. It
-reads the assembled notes from `tools/release_changelog.py`. Paths default to
-this Release Please layout except the manifest, which is
+`tools/release_metadata.py` is the command the other Factorio repos run.
+`tools/changelog.py` assembles the note text. Paths default to this Release
+Please layout except the manifest, which is
 `.github/.release-please-manifest.json` in `tools/release-metadata.json`. The
-timezone defaults to `America/Los_Angeles`. The release workflow calls
-`tools/release_metadata.py --notes-from` and does not pass a day, so a timezone
-in that config file is the one that is used. `--date` overrides the day.
-`--now` supplies a timezone-aware instant when `--date` is omitted. A local
-retry without `--notes-from` copies a prepared `YYYY-MM-DD` into `info.json`
-and does not pick a new day. When that section has no copyable day, the retry
-removes a stale `info.json` date and leaves the changelog text as written.
+timezone defaults to `America/Los_Angeles`. The release workflow does not pass a date.
+It calls `tools/release_metadata.py --notes-from`, so a timezone
+in that config file is the one that is used. `--date` overrides the day,
+including a date already written on the pending section. `--now` supplies a
+timezone-aware instant when `--date` is omitted. A local retry without
+`--notes-from` and without `--date` copies a prepared `YYYY-MM-DD` into
+`info.json` and does not pick a new day. When that section has no copyable
+day, the retry removes a stale `info.json` date and leaves the changelog text
+as written. The existing `tools/release_changelog.py --check` command checks
+fragments with those same rules.
 
 The existing `tools/package.py` / `tools/validate_package.py` commands still
 build development ZIPs without requiring a merged release manifest.
@@ -196,15 +228,15 @@ build development ZIPs without requiring a merged release manifest.
   `Yuoki_<version>/` consistently. Dependencies in `info.json` also apply.
 - [Factorio changelog format](https://lua-api.factorio.com/latest/auxiliary/changelog-format.html):
   the in-game history uses 99-dash separators, version lines, two-space
-  categories and four-space bullet entries. Existing historical text is
-  preserved. Release preparation checks the current section and version. Stable
-  packaging requires `info.json`'s `date` to match a real `YYYY-MM-DD` on the
-  newest section only. A blank `Date:` line is treated as missing. Another
-  Factorio date, such as `30. 10. 2026`, can stay on that newest section and
-  does not require `info.json` to gain a date. Older sections are not required
-  to have a date: 1.3.2 and 1.3.3 were published without one and are not
-  backfilled. It does not
-  claim to lint every historical entry.
+  categories and four-space bullet entries. A separator is 99 dashes at the
+  start of a line. A bullet may contain the same run of dashes without starting
+  a new section. Existing historical text is preserved, including dotted dates.
+  Release preparation checks the current section and version. A real
+  `YYYY-MM-DD` on the newest section must be in `info.json` and match. Other
+  date text Factorio accepts, such as `30. 10. 2026`, stays in the changelog
+  and must not be paired with an `info.json` date. Older sections are not
+  rewritten or relinted: 1.3.2 and 1.3.3 were published without a date and are
+  not backfilled. It does not claim to lint every historical entry.
 
 ZIP validation checks tracked membership, exact source bytes, required notices,
 CRC and checksum. It does not replace Factorio engine, save or graphics testing
