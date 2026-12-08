@@ -18,6 +18,14 @@ from test_package import PackageSourceTests
 from test_ci_changes import workflow_block
 
 
+def _run_real_changelog_history_check(root):
+    """History lint CI runs on the repo tree; version comes from the changelog top."""
+    from release_metadata import _newest_version, validate_notes
+    text = (root / 'changelog.txt').read_text()
+    validate_notes(text, _newest_version(text))
+    return text
+
+
 class ReleaseTests(unittest.TestCase):
     git = PackageSourceTests.git
 
@@ -1310,11 +1318,44 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertEqual((self.root / 'info.json').read_text(), before_info)
 
     def test_real_changelog_history_still_passes_note_validation(self):
-        from release_metadata import validate_notes
+        root = Path(__file__).resolve().parents[1]
+        text = _run_real_changelog_history_check(root)
+        self.assertIn('Version: 1.3.2\n', text)
+        self.assertIn('Version: 1.3.3\n', text)
+        self.assertIn('Version: 1.1.03\n', text)
+        self.assertNotIn('Date:', text.split('Version: 1.3.2\n', 1)[1].split('Version: 1.3.1\n', 1)[0])
+
+    def test_history_validation_survives_release_branch_refresh(self):
+        import re
+        from release_metadata import _newest_version, _section_slice, validate_notes
         root = Path(__file__).resolve().parents[1]
         text = (root / 'changelog.txt').read_text()
-        version = json.loads((root / 'info.json').read_text())['version']
-        validate_notes(text, version)
+        head, older = _section_slice(text)
+        refreshed_head = re.sub(r'(?m)^Date:[^\r\n]*', 'Date: 2031-02-03', head, count=1)
+        self.assertNotEqual(refreshed_head, head)
+        refreshed = refreshed_head + older
+        validate_notes(refreshed, _newest_version(refreshed))
+        changelog_version = _newest_version(text)
+        bumped = '.'.join(
+            str(int(part) + (index == 2)) for index, part in enumerate(changelog_version.split('.')))
+        with self.assertRaisesRegex(ValueError, 'Changelog top version does not match'):
+            validate_notes(text, bumped)
+        validate_notes(text, changelog_version)
+
+    def test_real_history_check_ignores_interim_info_json_version(self):
+        from release_metadata import _newest_version, validate_notes
+        repo = Path(__file__).resolve().parents[1]
+        shutil.copy(repo / 'changelog.txt', self.root / 'changelog.txt')
+        text = (self.root / 'changelog.txt').read_text()
+        changelog_version = _newest_version(text)
+        info = json.loads((repo / 'info.json').read_text())
+        info['version'] = '.'.join(
+            str(int(part) + (index == 2)) for index, part in enumerate(changelog_version.split('.')))
+        (self.root / 'info.json').write_text(json.dumps(info) + '\n')
+        self.assertNotEqual(info['version'], changelog_version)
+        with self.assertRaisesRegex(ValueError, 'Changelog top version does not match'):
+            validate_notes(text, json.loads((self.root / 'info.json').read_text())['version'])
+        text = _run_real_changelog_history_check(self.root)
         self.assertIn('Version: 1.3.2\n', text)
         self.assertIn('Version: 1.3.3\n', text)
         self.assertIn('Version: 1.1.03\n', text)
