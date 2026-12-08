@@ -147,7 +147,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROPOSAL_NUMBER: ${{ steps.proposal.outputs.prs_created == 'true' && fromJSON(steps.proposal.outputs.pr).number || '' }}
         run: |
-          main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          # bash -e does not fail a pipeline when ls-remote fails and cut succeeds.
+          # Check ls-remote itself. A different tip is a delayed run; a failed
+          # lookup is an error. This is before notes are copied.
+          read_main_tip() {
+            local output
+            if ! output="$(git ls-remote --exit-code origin refs/heads/main)"; then
+              echo "::error::Could not read origin/main (git ls-remote failed)." >&2
+              exit 1
+            fi
+            printf '%s\n' "${output%%$'\t'*}"
+          }
+          main="$(read_main_tip)"
           if [ "$main" != "$GITHUB_SHA" ]; then
             echo "::notice::Main advanced. The newer main run will prepare its notes."
             exit 0
@@ -202,6 +213,13 @@ jobs:
           done < "$RUNNER_TEMP/release-diff"
           tree="$RUNNER_TEMP/release-pr"
           git worktree add --detach "$tree" "$head"
+          # An older run whose commit is no longer the tip of main must not
+          # copy that commit's notes onto a release branch refreshed from later main.
+          main="$(read_main_tip)"
+          if [ "$main" != "$GITHUB_SHA" ]; then
+            echo "::notice::Main advanced. The newer main run will prepare its notes."
+            exit 0
+          fi
           source="$PWD"
           cd "$tree"
           # Last refresh wins. finalize writes today in the configured timezone
@@ -225,7 +243,16 @@ jobs:
           EXPECTED_HEAD: ${{ steps.finalize.outputs.head }}
         run: |
           cd "$RUNNER_TEMP/release-pr"
-          main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          # Same unmasked tip check as finalize, immediately before the push.
+          read_main_tip() {
+            local output
+            if ! output="$(git ls-remote --exit-code origin refs/heads/main)"; then
+              echo "::error::Could not read origin/main (git ls-remote failed)." >&2
+              exit 1
+            fi
+            printf '%s\n' "${output%%$'\t'*}"
+          }
+          main="$(read_main_tip)"
           if [ "$main" != "$GITHUB_SHA" ]; then
             echo "::notice::Main advanced. The newer main run will prepare its notes."
             exit 0
