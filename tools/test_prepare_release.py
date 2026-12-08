@@ -1281,6 +1281,15 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertEqual((self.root / 'changelog.txt').read_text(), duplicate)
         self.assertEqual((self.root / 'info.json').read_text(), before_info)
 
+    def test_retry_copies_a_date_header_without_a_space(self):
+        current = (SEPARATOR + 'Version: 0.1.1\nDate:2026-12-07\n  Changes:\n'
+                   '    - Existing note.\n' + self.history)
+        self.write_release('0.1.1')
+        (self.root / 'changelog.txt').write_text(current)
+        finalize(self.root)
+        self.assertEqual((self.root / 'changelog.txt').read_text(), current)
+        self.assertEqual(json.loads((self.root / 'info.json').read_text())['date'], '2026-12-07')
+
     def test_retry_rejects_a_malformed_section_before_changing_metadata(self):
         current = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-12-07\n  Changes:\n'
                    '    - Note.\t\n' + self.history)

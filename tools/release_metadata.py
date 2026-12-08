@@ -226,7 +226,9 @@ def validate_notes(text, expected):
                 raise ValueError('Changelog contains tabs or trailing whitespace')
             if not line:
                 continue
-            if line.startswith('Date: '):
+            if _date_line_value(line) is not None:
+                # Factorio accepts Date:2026-12-07 as well as Date: 2026-12-07.
+                # A refresh replaces either form instead of adding a second header.
                 if has_date:
                     raise ValueError('Duplicate changelog date')
                 has_date = True
