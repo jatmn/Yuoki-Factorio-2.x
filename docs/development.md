@@ -159,7 +159,8 @@ EOF
 ```
 
 Enable the appropriate official mods in `mod-list.json` for each additional
-configuration; include Recycler with Quality, and Elevated Rails with Space Age.
+configuration. Quality requires Recycler. Space Age requires Recycler and
+Elevated Rails, with or without Quality.
 The scenario is developer-only and is excluded from the release ZIP. It does
 not replace saved-game upgrade testing or validation of third-party mod packs.
 
