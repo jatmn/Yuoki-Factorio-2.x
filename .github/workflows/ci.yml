@@ -50,22 +50,40 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if ! git diff --quiet "$BASE" HEAD -- changelog.txt; then
-            echo '::error::Use changelog/unreleased/<name>.txt for player notes. The release PR updates changelog.txt.'
-            exit 1
-          fi
-          if git diff --quiet "$BASE" HEAD -- docs/CHANGELOG.md; then exit 0; fi
+          # Ordinary pull requests must not edit assembled changelogs. Abandoned-release
+          # recovery may restore either file, but only to the published tag named by the
+          # manifest, and only together with that manifest change.
+          player_changed=0
+          markdown_changed=0
+          if ! git diff --quiet "$BASE" HEAD -- changelog.txt; then player_changed=1; fi
+          if ! git diff --quiet "$BASE" HEAD -- docs/CHANGELOG.md; then markdown_changed=1; fi
+          if [ "$player_changed" = 0 ] && [ "$markdown_changed" = 0 ]; then exit 0; fi
 
-          # Failed-release recovery can restore the generated changelog alongside the manifest.
           manifest=.github/.release-please-manifest.json
           if ! git diff --quiet "$BASE" HEAD -- "$manifest"; then
             version=$(git show "HEAD:$manifest" | jq -r '.["."] // ""')
-            if [ -z "$version" ] && ! git cat-file -e HEAD:docs/CHANGELOG.md 2>/dev/null; then exit 0; fi
-            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
-               git merge-base --is-ancestor "refs/tags/v$version" "$BASE" &&
-               git diff --quiet "refs/tags/v$version" HEAD -- docs/CHANGELOG.md; then
+            if [ -z "$version" ] && ! git cat-file -e HEAD:docs/CHANGELOG.md 2>/dev/null &&
+               [ "$player_changed" = 0 ]; then
               exit 0
             fi
+            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+               git merge-base --is-ancestor "refs/tags/v$version" "$BASE"; then
+              player_ok=1
+              markdown_ok=1
+              if [ "$player_changed" = 1 ] &&
+                 ! git diff --quiet "refs/tags/v$version" HEAD -- changelog.txt; then
+                player_ok=0
+              fi
+              if [ "$markdown_changed" = 1 ] &&
+                 ! git diff --quiet "refs/tags/v$version" HEAD -- docs/CHANGELOG.md; then
+                markdown_ok=0
+              fi
+              if [ "$player_ok" = 1 ] && [ "$markdown_ok" = 1 ]; then exit 0; fi
+            fi
+          fi
+          if [ "$player_changed" = 1 ]; then
+            echo '::error::Use changelog/unreleased/<name>.txt for player notes. The release PR updates changelog.txt. An abandoned release may restore changelog.txt only to the published tag named by the manifest.'
+            exit 1
           fi
           echo '::error::The release PR generates docs/CHANGELOG.md. For an abandoned release, restore the changelog with the manifest.'
           exit 1

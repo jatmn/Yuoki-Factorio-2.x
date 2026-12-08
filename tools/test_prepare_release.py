@@ -450,17 +450,31 @@ class ReleaseTests(unittest.TestCase):
         self.git('update-ref', 'refs/tags/v1.3.1', 'HEAD')
         self.version_files('1.3.2')
         markdown.write_text('# Changelog\n\n## 1.3.2\n\n- Unpublished notes.\n' + published)
+        failed_player = '-' * 99 + '\nVersion: 1.3.2\nDate: 2026-12-01\n  Info:\n    - Unpublished.\n' + (
+            self.root / 'changelog.txt').read_text()
+        (self.root / 'changelog.txt').write_text(failed_player)
         self.git('commit', '-qam', 'chore: prepare 1.3.2')
         base = self.git('rev-parse', 'HEAD').decode().strip()
+        published_player = self.git('show', 'v1.3.1:changelog.txt')
         script = workflow_block('ci.yml', 'Protect the assembled changelogs on main')
-        for mode, content, expected in (
-            ('1.3.2', published, 1),
-            ('1.3.1', published, 0),
-            ('1.3.1', published + '\n- Manual edit.\n', 1),
-        ):
-            with self.subTest(version=mode, expected=expected):
+        cases = (
+            ('1.3.2', published, None, 1),
+            ('1.3.1', published, None, 0),
+            ('1.3.1', published + '\n- Manual edit.\n', None, 1),
+            ('1.3.1', published, published_player, 0),
+            ('1.3.1', published, published_player + b'\nManual.\n', 1),
+            ('1.3.1', published + '\n- Manual edit.\n', published_player, 1),
+        )
+        for mode, content, player, expected in cases:
+            with self.subTest(version=mode, player=player is not None, expected=expected):
                 markdown.write_text(content)
                 (self.root / '.github/.release-please-manifest.json').write_text(json.dumps({'.': mode}))
+                if player is None:
+                    (self.root / 'changelog.txt').write_text(failed_player)
+                else:
+                    (self.root / 'changelog.txt').write_bytes(player)
+                self.git('add', '--', 'changelog.txt', 'docs/CHANGELOG.md',
+                         '.github/.release-please-manifest.json')
                 self.git('commit', '-qam', 'docs: update release records')
                 result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script],
                                         cwd=self.root, env={**os.environ, 'BASE': base},
@@ -479,11 +493,14 @@ class ReleaseTests(unittest.TestCase):
             target = dest / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(self.git('show', f'{commit}:{path}'))
-        listing = self.git('ls-tree', '-r', '--name-only', commit, '--', 'changelog/unreleased').decode()
-        for path in filter(None, listing.splitlines()):
-            target = dest / path
+        # -z keeps the raw path. A quoted non-ASCII name from line-oriented ls-tree
+        # is not a path git show can open.
+        listing = self.git('ls-tree', '-r', '-z', '--name-only', commit, '--', 'changelog/unreleased')
+        for encoded in filter(None, listing.split(b'\0')):
+            relative = os.fsdecode(encoded)
+            target = dest / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(self.git('show', f'{commit}:{path}'))
+            target.write_bytes(self.git('show', f'{commit}:{relative}'))
         return dest
 
     def _prepare_next(self, version='1.3.2'):
@@ -831,6 +848,7 @@ class ReleaseTests(unittest.TestCase):
             ['git', 'ls-tree', '-r', 'HEAD', '--', 'changelog/unreleased'],
             cwd=self.root, env=quoting).decode()
         self.assertIn(r'\303\251', quoted)
+        self.git('config', 'core.quotePath', 'true')
         self.version_files('1.3.2')
         result = self.tool('release_metadata.py', '--notes-from', str(self.snapshot(base)), '--date', '2026-12-05')
         self.assertEqual(result.returncode, 0, result.stderr)
