@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.5](https://github.com/jatmn/Yuoki-Factorio-2.x/compare/v1.3.4...v1.3.5) (2026-12-08)
+
+
+### Bug Fixes
+
+* gate quality support on Quality instead of Space Age ([#54](https://github.com/jatmn/Yuoki-Factorio-2.x/issues/54)) ([1fa0c2b](https://github.com/jatmn/Yuoki-Factorio-2.x/commit/1fa0c2b3812240b95f7b2dd70be41e4101b0b561))
+
+
+### CI
+
+* **release:** adopt shared release metadata (Pacific last-refresh date) ([#51](https://github.com/jatmn/Yuoki-Factorio-2.x/issues/51)) ([b9dc066](https://github.com/jatmn/Yuoki-Factorio-2.x/commit/b9dc066ecce17c7fafb0f0bd3e69d2ce4c08b3d6))
+* **release:** port Engines release-metadata backlog fixes ([#56](https://github.com/jatmn/Yuoki-Factorio-2.x/issues/56)) ([48aeba6](https://github.com/jatmn/Yuoki-Factorio-2.x/commit/48aeba668511e310f6598c80fa6377c076cbe33a))
+* **release:** sync hardened release metadata from PFW ([#53](https://github.com/jatmn/Yuoki-Factorio-2.x/issues/53)) ([161234a](https://github.com/jatmn/Yuoki-Factorio-2.x/commit/161234ad31da87719801406d34fa44765d6f0bee))
+* **release:** sync release-metadata guards from the sibling mods ([#55](https://github.com/jatmn/Yuoki-Factorio-2.x/issues/55)) ([164a786](https://github.com/jatmn/Yuoki-Factorio-2.x/commit/164a786025b621ab7b4614fcb60c0042935462ae))
+
 ## [1.3.4](https://github.com/jatmn/Yuoki-Factorio-2.x/compare/v1.3.3...v1.3.4) (2026-12-06)
 
 
