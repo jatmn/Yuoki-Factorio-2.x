@@ -2,6 +2,8 @@ require("util")
 
 require("lib.yi-tools")
 
+local set_requester_defaults = require("prototypes.recipe.requester_defaults")()
+
 require("prototypes.z_groups")
 require("prototypes.fuel_categorys")
 require("prototypes.entity.e_storeage")
@@ -91,3 +93,5 @@ data.raw["character"]["character"].reach_distance = settings.startup["yuoki-play
 
 -- Each item's color, read from its icon, for mods that color things by item.
 require("prototypes.y_item_colors")
+
+set_requester_defaults()

@@ -7,6 +7,8 @@ adds buffer chests to the mod and
 introduces vanilla comptaibilty for Yuoki prod modules
 Licenced with the MIT licence--]]
 
+local set_requester_defaults = require("prototypes.recipe.requester_defaults")()
+
 --Call buffer chest initialisation script
 require("prototypes.buffer-chest")
 
@@ -70,3 +72,5 @@ data.raw["logistic-container"]["y-rare-m1bunker-log"].logistic_slots_count = 1
 
 -- Factorio Space Age updates
 require("prototypes.integration.space-age._all") -- Space Age stuff
+
+set_requester_defaults()
