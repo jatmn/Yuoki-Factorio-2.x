@@ -77,8 +77,12 @@ data:extend({
 -- returning both recipes in order.
 local stone_down = full_tier("stone", "item", 20, "down", "j-y-atomics-2")
 local stone_up = full_tier("stone", "item", 20, "up", "j-y-atomics-11")
-same(data.raw.recipe["y-ac-stone2uc"], stone_down, "y-ac-stone2uc")
-same(data.raw.recipe["y-ac-uc2stone"], stone_up, "y-ac-uc2stone")
+-- Yuoki sets paste defaults on its own recipes. External builder calls below keep their own defaults.
+for _, recipe in ipairs({ stone_down, stone_up }) do
+  local expected = table.deepcopy(recipe)
+  expected.requester_paste_multiplier = 1
+  same(data.raw.recipe[recipe.name], expected, recipe.name)
+end
 local first, second = registers({ "y-ac-stone2uc", "y-ac-uc2stone" }, function()
   return atomics.recipes_make_item("stone", 64, 20, 1, "ore")
 end)

@@ -1,3 +1,5 @@
+local set_requester_defaults = require("prototypes.recipe.requester_defaults")()
+
 -- if space age
 require("prototypes.integration.space-age.technology") -- Integraton - Space Age - Technology
 
@@ -13,3 +15,5 @@ require("prototypes.integration.factorio-tiberium._all") -- Integraton - Factori
 
 -- Apply recipe eligibility after integrations have added their recipes and modules.
 require("prototypes.y_prodmod_as_vanilla")
+
+set_requester_defaults()

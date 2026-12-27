@@ -139,6 +139,25 @@ script.on_init(function()
     assert(filter.value.name == "stone" and filter.value.quality == quality)
     assert(filter.min == 50 and filter.max == 100)
   end)
+  check("requester-paste", function(surface)
+    local assembler = create(surface, "assembling-machine-3")
+    local chest = create(surface, "requester-chest", 4, 0)
+    local function paste(recipe)
+      assembler.set_recipe(recipe)
+      chest.copy_settings(assembler)
+      local requests = {}
+      for _, filter in pairs(chest.get_logistic_sections().get_section(1).filters) do
+        requests[filter.value.name] = filter.min
+      end
+      return requests
+    end
+
+    local crusher = paste("y-crusher")
+    assert(crusher["iron-gear-wheel"] == 15 and crusher["copper-plate"] == 5 and crusher["assembling-machine-1"] == 5)
+    local ammo = paste("y-ammo-acid-2")
+    assert(ammo["y-bullet-case"] == 5 and ammo["copper-plate"] == 3, "request at least one craft")
+    assert(paste("iron-gear-wheel")["iron-plate"] == 150, "preserve vanilla requests")
+  end)
   check("storage", function(surface)
     local chest = create(surface, "storage-chest")
     chest.storage_filter = { name = "y-slag", quality = quality }
