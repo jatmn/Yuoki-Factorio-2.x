@@ -299,6 +299,21 @@ script.on_init(function()
       end
     end
   end)
+  if script.active_mods["space-age"] then
+    check("rocket cargo", function(surface)
+      local silo = create(surface, "rocket-silo")
+      local cargo = silo.get_inventory(defines.inventory.rocket_silo_rocket)
+      for name, item in pairs(prototypes.item) do
+        if prototypes.get_history(item.type, name).created == "Yuoki" then
+          assert(cargo.insert({ name = name, count = 1 }) == 1, name .. " does not fit in a rocket")
+          cargo.clear()
+        end
+      end
+      assert(cargo.insert({ name = "y-obninsk-reactor", count = 2 }) == 1, "one reactor per rocket")
+      cargo.clear()
+      assert(cargo.insert({ name = "y-res1", count = 2 }) == 2, "lighter items can share a rocket")
+    end)
+  end
   check("quality integration", function(surface)
     -- Quality additions follow the Quality mod, independently of Space Age.
     local has_quality = script.active_mods["quality"] ~= nil
