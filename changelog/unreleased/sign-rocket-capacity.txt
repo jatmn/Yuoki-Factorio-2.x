@@ -1,0 +1,2 @@
+  Changes:
+    - Space Age rockets now carry up to 10,000 signs per launch, whether Nature, Merchant, Techanic or Science.

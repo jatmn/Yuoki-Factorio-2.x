@@ -309,6 +309,10 @@ script.on_init(function()
           cargo.clear()
         end
       end
+      for _, name in ipairs({ "y_greensign", "ypfw_trader_sign", "y_rwtechsign", "ye_science_blue" }) do
+        assert(cargo.insert({ name = name, count = 10001 }) == 10000, name .. " should ship 10,000 per rocket")
+        cargo.clear()
+      end
       assert(cargo.insert({ name = "y-obninsk-reactor", count = 2 }) == 1, "one reactor per rocket")
       cargo.clear()
       assert(cargo.insert({ name = "y-res1", count = 2 }) == 2, "lighter items can share a rocket")

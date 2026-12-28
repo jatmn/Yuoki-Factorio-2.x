@@ -1,6 +1,15 @@
 if mods["space-age"] then
-  -- Factorio would calculate weights above a full rocket load from these recipes.
   local rocket_capacity = data.raw["utility-constants"].default.default_rocket_lift_weight
+  for _, name in ipairs({ "y_greensign", "ypfw_trader_sign", "y_rwtechsign", "ye_science_blue" }) do
+    data.raw.item[name].weight = rocket_capacity / 10000
+  end
+
+  -- Keep the original weights of the three products that lighter Techanic Signs would otherwise change.
+  data.raw.item["y-heg"].weight = 151.662 * kg
+  data.raw.item["y-weapon-ztt"].weight = 96.331 * kg
+  data.raw.item.y_alien_solar2.weight = 380.823 * kg
+
+  -- Factorio would calculate weights above a full rocket load from these recipes.
   for _, name in ipairs({
     "y-obninsk-reactor",
     "y_obninsk_mc",
