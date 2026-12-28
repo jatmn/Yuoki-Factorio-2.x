@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.6](https://github.com/jatmn/Yuoki-Factorio-2.x/compare/v1.3.5...v1.3.6) (2026-12-28)
+
+
+### Bug Fixes
+
+* allow oversized Yuoki items and 10,000 signs per Space Age rocket ([#60](https://github.com/jatmn/Yuoki-Factorio-2.x/issues/60)) ([007973d](https://github.com/jatmn/Yuoki-Factorio-2.x/commit/007973d726ae5f25910aa55b841110c5f6a0e4e9))
+* request one second of ingredients when pasting Yuoki recipes ([#58](https://github.com/jatmn/Yuoki-Factorio-2.x/issues/58)) ([d9d3688](https://github.com/jatmn/Yuoki-Factorio-2.x/commit/d9d36882fd63fcbd6f230d836cd149ad0be218ba))
+
 ## [1.3.5](https://github.com/jatmn/Yuoki-Factorio-2.x/compare/v1.3.4...v1.3.5) (2026-12-08)
 
 
