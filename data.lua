@@ -81,6 +81,7 @@ require("prototypes.item.ir_atomics")
 
 --require("Yuoki_0234_data-updates")
 require("prototypes.item.y_stacksizes")
+require("prototypes.integration.space-age.rocket-weights")
 --require("y_config")
 
 --add list of Yuoki intermeidate producrs to vanilla intermediates (thank you Codec)

@@ -1,0 +1,2 @@
+  Bugfixes:
+    - Space Age rockets can now carry previously overweight Yuoki items, one per launch.
